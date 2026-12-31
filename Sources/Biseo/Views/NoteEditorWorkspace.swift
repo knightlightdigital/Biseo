@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import AVKit
 import BiseoCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -16,6 +18,7 @@ enum MarkdownFormatAction {
     case checklist
     case blockquote
     case wikiLink(String)
+    case externalLink(text: String, url: String)
     case insertImage(relativePath: String, alt: String)
     case insertMarkdown(String)
     case removeRange(NSRange)
@@ -25,6 +28,7 @@ enum MarkdownFormatAction {
 @MainActor
 final class EditorActionController {
     var applyAction: ((MarkdownFormatAction) -> Void)?
+    var getSelectedText: (() -> String)?
 }
 
 struct NoteEditorWorkspace: View {
@@ -40,6 +44,9 @@ struct NoteEditorWorkspace: View {
     @State private var showAddTagPopover = false
     @State private var showWikiLinkSheet = false
     @State private var wikiLinkDraft = ""
+    @State private var showExternalLinkSheet = false
+    @State private var externalLinkTextDraft = ""
+    @State private var externalLinkURLDraft = ""
     @State private var actionController = EditorActionController()
     @State private var slashSession = SlashCommandSession()
     @State private var saveWorkItem: DispatchWorkItem?
@@ -122,6 +129,9 @@ struct NoteEditorWorkspace: View {
         }
         .sheet(isPresented: $showWikiLinkSheet) {
             wikiLinkSheetView
+        }
+        .sheet(isPresented: $showExternalLinkSheet) {
+            externalLinkSheetView
         }
         .sheet(item: Binding(
             get: { slashSession.pendingPromptCommand },
@@ -326,6 +336,16 @@ struct NoteEditorWorkspace: View {
                 .help("Insert a [[Wiki-Link]] to another note (creates it automatically if new)")
 
                 Button {
+                    presentExternalLinkSheet()
+                } label: {
+                    Label("Web Link", systemImage: "globe")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Insert an external Markdown link [text](url) — works with highlighted text or empty selection")
+
+                Button {
                     insertImageViaPanel()
                 } label: {
                     Label("Image", systemImage: "photo.badge.plus")
@@ -335,15 +355,17 @@ struct NoteEditorWorkspace: View {
                 .controlSize(.small)
                 .help("Insert an image (automatically stored in attachments/)")
 
-                Button {
-                    appState.showAskAISheet = true
-                } label: {
-                    Label("Ask AI", systemImage: "sparkles")
-                        .font(.caption)
+                if appState.isAIConfigured {
+                    Button {
+                        appState.showAskAISheet = true
+                    } label: {
+                        Label("Ask AI", systemImage: "sparkles")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .help("Ask your AI agent to write content in this note (⌘K)")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .help("Ask your AI agent to write content in this note (⌘K)")
 
                 Spacer(minLength: 8)
 
@@ -631,6 +653,48 @@ struct NoteEditorWorkspace: View {
         .frame(width: 380)
     }
 
+    // MARK: - External Link Sheet
+
+    private var externalLinkSheetView: some View {
+        let trimmedURL = externalLinkURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Insert External Link")
+                .font(.headline)
+            Text("Add a Markdown web or email link. Highlighted text is pre-filled automatically, or enter both fields below.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Link Text")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField("Display text (optional — defaults to URL)", text: $externalLinkTextDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { insertExternalLink() }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("URL")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField("https://example.com", text: $externalLinkURLDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { insertExternalLink() }
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { showExternalLinkSheet = false }
+                Button("Insert Link") { insertExternalLink() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmedURL.isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 380)
+    }
+
     // MARK: - Slash Command Execution & Status
 
     private var slashStatusBanner: some View {
@@ -760,6 +824,8 @@ struct NoteEditorWorkspace: View {
             case .wikiLinkPrompt:
                 wikiLinkDraft = ""
                 showWikiLinkSheet = true
+            case .externalLinkPrompt:
+                presentExternalLinkSheet()
             case .imagePicker:
                 insertImageViaPanel()
             }
@@ -782,6 +848,29 @@ struct NoteEditorWorkspace: View {
         }
         actionController.applyAction?(.wikiLink(target))
         showWikiLinkSheet = false
+    }
+
+    private func presentExternalLinkSheet() {
+        let selected = (actionController.getSelectedText?() ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = selected.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("www.") || lower.hasPrefix("mailto:") {
+            externalLinkTextDraft = ""
+            externalLinkURLDraft = selected
+        } else {
+            externalLinkTextDraft = selected
+            externalLinkURLDraft = ""
+        }
+        showExternalLinkSheet = true
+    }
+
+    private func insertExternalLink() {
+        let normalizedURL = MarkdownRichTextConverter.normalizedExternalURLString(externalLinkURLDraft)
+        guard !normalizedURL.isEmpty else { return }
+        let trimmedText = externalLinkTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmedText.isEmpty ? externalLinkURLDraft.trimmingCharacters(in: .whitespacesAndNewlines) : trimmedText
+        actionController.applyAction?(.externalLink(text: label, url: normalizedURL))
+        showExternalLinkSheet = false
     }
 
     private func insertImageViaPanel() {
@@ -935,6 +1024,9 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
         textView.onSlashMenuKeyDown = { [weak coordinator = context.coordinator] event in
             coordinator?.handleSlashMenuKeyDown(event) ?? false
         }
+        textView.onLayoutDidChange = { [weak coordinator = context.coordinator] in
+            coordinator?.scheduleVideoPlayerSync()
+        }
 
         context.coordinator.scrollView = scrollView
         context.coordinator.textView = textView
@@ -942,6 +1034,9 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
 
         actionController.applyAction = { [weak coordinator = context.coordinator] action in
             coordinator?.apply(action)
+        }
+        actionController.getSelectedText = { [weak coordinator = context.coordinator] in
+            coordinator?.selectedText() ?? ""
         }
 
         scrollView.documentView = textView
@@ -952,7 +1047,13 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
         context.coordinator.parent = self
         if !context.coordinator.isUpdatingFromUser && context.coordinator.lastSyncedMarkdown != markdown {
             context.coordinator.loadMarkdown(markdown)
+        } else {
+            context.coordinator.scheduleVideoPlayerSync()
         }
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.teardown()
     }
 
     @MainActor
@@ -962,16 +1063,43 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
         weak var textView: BiseoImageDropTextView?
         var isUpdatingFromUser = false
         var lastSyncedMarkdown = ""
+        private var videoPlayerViews: [String: AVPlayerView] = [:]
 
         init(parent: EasyMarkdownEditorRepresentable) {
             self.parent = parent
         }
 
+        deinit {
+            let views = videoPlayerViews
+            Task { @MainActor in
+                for playerView in views.values {
+                    playerView.player?.pause()
+                    playerView.removeFromSuperview()
+                }
+            }
+        }
+
+        func teardown() {
+            for playerView in videoPlayerViews.values {
+                playerView.player?.pause()
+                playerView.removeFromSuperview()
+            }
+            videoPlayerViews.removeAll()
+            textView?.clearUndoHistory()
+            textView?.delegate = nil
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            (view as? BiseoImageDropTextView)?.dedicatedUndoManager
+        }
+
         func loadMarkdown(_ md: String) {
             guard let textView else { return }
             let rendered = MarkdownRichTextConverter.attributedString(from: md, vaultRootURL: parent.vaultRootURL, theme: parent.theme)
+            textView.clearUndoHistory()
             textView.textStorage?.setAttributedString(rendered)
             lastSyncedMarkdown = md
+            scheduleVideoPlayerSync()
         }
 
         func textDidChange(_ notification: Notification) {
@@ -983,6 +1111,80 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
             parent.onTextChanged(md)
             isUpdatingFromUser = false
             updateSlashTrigger()
+            scheduleVideoPlayerSync()
+        }
+
+        func scheduleVideoPlayerSync() {
+            DispatchQueue.main.async { [weak self] in
+                self?.syncVideoPlayerViews()
+            }
+        }
+
+        func syncVideoPlayerViews() {
+            guard let textView,
+                  let storage = textView.textStorage,
+                  let layoutManager = textView.layoutManager,
+                  let textContainer = textView.textContainer else {
+                return
+            }
+
+            layoutManager.ensureLayout(for: textContainer)
+            let origin = textView.textContainerOrigin
+            var activeKeys = Set<String>()
+            var pathCounts: [String: Int] = [:]
+
+            storage.enumerateAttribute(.biseoVideoRelativePath, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
+                guard let relativePath = value as? String, !relativePath.isEmpty else { return }
+                let occurrence = pathCounts[relativePath, default: 0]
+                pathCounts[relativePath] = occurrence + 1
+                let key = "\(relativePath)#\(occurrence)"
+                activeKeys.insert(key)
+
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                rect.origin.x += origin.x
+                rect.origin.y += origin.y
+                let targetSize = MarkdownRichTextConverter.videoAttachmentSize
+                if rect.width < 40 || rect.height < 40 {
+                    rect.size = targetSize
+                }
+
+                let playerView: AVPlayerView
+                if let existing = videoPlayerViews[key] {
+                    playerView = existing
+                } else {
+                    let pv = AVPlayerView()
+                    pv.controlsStyle = .inline
+                    pv.showsFullScreenToggleButton = true
+                    pv.wantsLayer = true
+                    pv.layer?.cornerRadius = 8
+                    pv.layer?.masksToBounds = true
+                    pv.layer?.backgroundColor = NSColor.black.cgColor
+
+                    let videoURL: URL?
+                    if relativePath.lowercased().hasPrefix("http://") || relativePath.lowercased().hasPrefix("https://") {
+                        videoURL = URL(string: relativePath)
+                    } else {
+                        videoURL = parent.vaultRootURL.appendingPathComponent(relativePath)
+                    }
+                    if let videoURL {
+                        pv.player = AVPlayer(url: videoURL)
+                    }
+                    videoPlayerViews[key] = pv
+                    playerView = pv
+                }
+
+                playerView.frame = rect
+                if playerView.superview !== textView {
+                    textView.addSubview(playerView)
+                }
+            }
+
+            for (key, playerView) in videoPlayerViews where !activeKeys.contains(key) {
+                playerView.player?.pause()
+                playerView.removeFromSuperview()
+                videoPlayerViews.removeValue(forKey: key)
+            }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -1048,7 +1250,21 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
                 parent.onOpenWikiLink(target)
                 return true
             }
+            if let storage = textView.textStorage,
+               charIndex < storage.length,
+               let rawURL = storage.attribute(.biseoExternalLinkURL, at: charIndex, effectiveRange: nil) as? String,
+               let url = URL(string: MarkdownRichTextConverter.normalizedExternalURLString(rawURL)) {
+                NSWorkspace.shared.open(url)
+                return true
+            }
             return false
+        }
+
+        func selectedText() -> String {
+            guard let textView else { return "" }
+            let range = textView.selectedRange()
+            guard range.length > 0 else { return "" }
+            return (textView.string as NSString).substring(with: range)
         }
 
         func handleImageInsert(_ image: NSImage) {
@@ -1112,6 +1328,19 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
                     attrs[.link] = url
                 }
                 let linkStr = NSAttributedString(string: target, attributes: attrs)
+                storage.replaceCharacters(in: selectedRange, with: linkStr)
+                textView.setSelectedRange(NSRange(location: selectedRange.location + linkStr.length, length: 0))
+            case .externalLink(let text, let urlString):
+                var attrs: [NSAttributedString.Key: Any] = [
+                    .font: MarkdownRichTextConverter.bodyFont,
+                    .foregroundColor: parent.theme.link.nsColor,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .biseoExternalLinkURL: urlString
+                ]
+                if let url = URL(string: MarkdownRichTextConverter.normalizedExternalURLString(urlString)) {
+                    attrs[.link] = url
+                }
+                let linkStr = NSAttributedString(string: text, attributes: attrs)
                 storage.replaceCharacters(in: selectedRange, with: linkStr)
                 textView.setSelectedRange(NSRange(location: selectedRange.location + linkStr.length, length: 0))
             case .insertImage(let relativePath, let alt):
@@ -1260,6 +1489,9 @@ private struct ProMarkdownEditorRepresentable: NSViewRepresentable {
         actionController.applyAction = { [weak coordinator = context.coordinator] action in
             coordinator?.apply(action)
         }
+        actionController.getSelectedText = { [weak coordinator = context.coordinator] in
+            coordinator?.selectedText() ?? ""
+        }
 
         scrollView.documentView = textView
         return scrollView
@@ -1270,6 +1502,10 @@ private struct ProMarkdownEditorRepresentable: NSViewRepresentable {
         if !context.coordinator.isUpdatingFromUser && context.coordinator.lastSyncedMarkdown != markdown {
             context.coordinator.loadMarkdown(markdown)
         }
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.teardown()
     }
 
     @MainActor
@@ -1284,9 +1520,19 @@ private struct ProMarkdownEditorRepresentable: NSViewRepresentable {
             self.parent = parent
         }
 
+        func teardown() {
+            textView?.clearUndoHistory()
+            textView?.delegate = nil
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            (view as? BiseoImageDropTextView)?.dedicatedUndoManager
+        }
+
         func loadMarkdown(_ md: String) {
             guard let textView, let storage = textView.textStorage else { return }
             let prevSelection = textView.selectedRange()
+            textView.clearUndoHistory()
             storage.setAttributedString(NSAttributedString(string: md))
             MarkdownRichTextConverter.applyProSyntaxHighlighting(to: storage, theme: parent.theme)
             let clampedLoc = min(prevSelection.location, (md as NSString).length)
@@ -1371,7 +1617,21 @@ private struct ProMarkdownEditorRepresentable: NSViewRepresentable {
                 parent.onOpenWikiLink(target)
                 return true
             }
+            if let storage = textView.textStorage,
+               charIndex < storage.length,
+               let rawURL = storage.attribute(.biseoExternalLinkURL, at: charIndex, effectiveRange: nil) as? String,
+               let url = URL(string: MarkdownRichTextConverter.normalizedExternalURLString(rawURL)) {
+                NSWorkspace.shared.open(url)
+                return true
+            }
             return false
+        }
+
+        func selectedText() -> String {
+            guard let textView else { return "" }
+            let range = textView.selectedRange()
+            guard range.length > 0 else { return "" }
+            return (textView.string as NSString).substring(with: range)
         }
 
         func handleImageInsert(_ image: NSImage) {
@@ -1405,6 +1665,9 @@ private struct ProMarkdownEditorRepresentable: NSViewRepresentable {
             case .blockquote: insertLinePrefix("> ", in: textView)
             case .wikiLink(let target):
                 let insertion = "[[\(target)]]"
+                textView.insertText(insertion, replacementRange: range)
+            case .externalLink(let text, let urlString):
+                let insertion = "[\(text)](\(urlString))"
                 textView.insertText(insertion, replacementRange: range)
             case .insertImage(let relativePath, let alt):
                 let insertion = "\n![\(alt)](\(relativePath))\n"
@@ -1470,8 +1733,26 @@ final class BiseoImageDropTextView: NSTextView {
     var onPasteOrDropImage: ((NSImage) -> Void)?
     var onDropImageURL: ((URL) -> Void)?
     var onSlashMenuKeyDown: ((NSEvent) -> Bool)?
+    var onLayoutDidChange: (() -> Void)?
+
+    /// Dedicated per-editor undo manager so undo actions never dangle in the shared window
+    /// `NSUndoManager` after SwiftUI dismantles/recreates the `NSTextView` (e.g. note switch or mode toggle).
+    let dedicatedUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? {
+        dedicatedUndoManager
+    }
+
+    func clearUndoHistory() {
+        dedicatedUndoManager.removeAllActions()
+    }
 
     private static let supportedImageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp"]
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        onLayoutDidChange?()
+    }
 
     override func keyDown(with event: NSEvent) {
         if onSlashMenuKeyDown?(event) == true {

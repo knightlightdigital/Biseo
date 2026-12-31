@@ -130,7 +130,11 @@ struct CommandPaletteOverlay: View {
                     Text("No matching commands")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Text("Try searching for \"New Note\", \"AI\", \"Mode\", or \"Settings\".")
+                    Text(
+                        appState.isAIConfigured
+                            ? "Try searching for \"New Note\", \"AI\", \"Mode\", or \"Settings\"."
+                            : "Try searching for \"New Note\", \"Mode\", \"Tasks\", or \"Settings\"."
+                    )
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -371,7 +375,7 @@ struct CommandPaletteOverlay: View {
         case .toggleProSplitPreview:
             appState.showProSplitPreview.toggle()
         case .openAskAISheet:
-            if appState.selectedNotePath != nil {
+            if appState.isAIConfigured && appState.selectedNotePath != nil {
                 appState.showAskAISheet = true
             }
         case .openSettings:

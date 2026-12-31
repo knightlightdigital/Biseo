@@ -195,4 +195,48 @@ struct AIAgentTests {
             Issue.record("Unexpected error type: \(error)")
         }
     }
+
+    @Test("Reports AI as unconfigured until required API key or local provider is configured")
+    func detectsAIConfigurationState() throws {
+        let storage = InMemoryAPIKeyStorage()
+
+        // Default hosted provider without an API key is not configured
+        let openRouter = AIAgentConfiguration(preset: .openRouter)
+        #expect(!openRouter.isConfigured(using: storage))
+
+        // Saving an API key configures the hosted provider
+        try storage.saveAPIKey("sk-or-v1-abc", for: AIAgentSettingsStore.keychainAccount(for: .openRouter))
+        #expect(openRouter.isConfigured(using: storage))
+
+        // Switching to another hosted provider without a key is unconfigured again
+        let anthropic = AIAgentConfiguration(preset: .anthropic)
+        #expect(!anthropic.isConfigured(using: storage))
+
+        // Local Ollama does not require an API key, as long as endpoint and model are set
+        let ollama = AIAgentConfiguration(preset: .ollama)
+        #expect(ollama.isConfigured(using: storage))
+
+        var emptyModelOllama = AIAgentConfiguration(preset: .ollama)
+        emptyModelOllama.model = "   "
+        #expect(!emptyModelOllama.isConfigured(using: storage))
+    }
+
+    @Test("Excludes AI slash and palette commands when plugin manager is created without AI")
+    func excludesAICommandsWhenUnconfigured() {
+        let manager = BiseoPluginManager.makeDefault(includeAI: false)
+        #expect(!manager.registeredPlugins.contains(where: { $0.id == AIBiseoPlugin.pluginID }))
+        #expect(manager.slashCommands.matching(query: "ai").isEmpty)
+        #expect(manager.paletteCommands.allCommands().filter { $0.pluginID == AIBiseoPlugin.pluginID }.isEmpty)
+        #expect(!manager.slashCommands.allCommands().isEmpty)
+        #expect(!manager.paletteCommands.allCommands().isEmpty)
+
+        // Registering AIBiseoPlugin restores AI commands; unregistering removes them again
+        manager.register(AIBiseoPlugin())
+        #expect(!manager.slashCommands.matching(query: "ai").isEmpty)
+        #expect(!manager.paletteCommands.allCommands().filter { $0.pluginID == AIBiseoPlugin.pluginID }.isEmpty)
+
+        manager.unregister(pluginID: AIBiseoPlugin.pluginID)
+        #expect(manager.slashCommands.matching(query: "ai").isEmpty)
+        #expect(manager.paletteCommands.allCommands().filter { $0.pluginID == AIBiseoPlugin.pluginID }.isEmpty)
+    }
 }

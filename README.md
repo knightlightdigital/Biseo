@@ -4,6 +4,13 @@
 
 *비서 | Pronounced "bee-suh" | The Korean word for Assistant*
 
+> [!WARNING]
+> **Alpha Software — No Warranty or Service Agreement**
+>
+> Biseo is currently **alpha software** under active development. Features, configuration formats, and APIs may change without notice, and bugs or unexpected behavior may occur. Please keep regular backups of your notes and vault files.
+>
+> This software is provided **"as is"**, without warranty of any kind, express or implied, and **does not come with any service level agreement (SLA), support obligation, or maintenance guarantee**.
+
 A native macOS desktop assistant built with Swift, SwiftUI, and AppKit on top of plain, portable Markdown files.
 
 ## Core Features
@@ -63,4 +70,14 @@ open dist/Biseo.app
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 NOTARY_PROFILE="AC_PASSWORD" \
   ./scripts/release.sh
+```
+
+## License & Disclaimer
+
+Biseo is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`). You are free to use, modify, and share it for personal, educational, and non-commercial purposes, but commercial use is prohibited.
+
+As stated in the license, Biseo is **alpha software** provided **"as is"**, without any warranty, condition, or service agreement of any kind. Neither the author nor Knightlight Digital LLC shall be liable for any damages arising out of the use of this software.
+
+```text
+Required Notice: Copyright 2026 David Knighton (https://github.com/knightlightdigital/Biseo)
 ```

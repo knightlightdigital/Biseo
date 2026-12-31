@@ -152,14 +152,21 @@ jobs:
           import os
           ver = os.environ["APP_VERSION"]
           out = os.environ["NOTES_FILE"] if "NOTES_FILE" in os.environ else ""
+          disclaimer = (
+              "> **Alpha Software Notice:** Biseo is alpha software under active development. "
+              "It is provided **\"as is\"** without any warranty of any kind and does not include "
+              "any service level agreement (SLA) or support guarantee. Please keep regular backups of your vault.\n\n"
+          )
+          notes = ""
           if os.path.exists("CHANGELOG.md"):
               lines = open("CHANGELOG.md", encoding="utf-8").read().splitlines()
               start = next((i for i, l in enumerate(lines) if l.startswith(f"## [{ver}]") or l.startswith(f"## [v{ver}]")), -1)
               if start != -1:
                   end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## [")), len(lines))
                   notes = "\n".join(lines[start + 1:end]).strip()
-                  if notes and out:
-                      open(out, "w", encoding="utf-8").write(notes + "\n")
+          if out:
+              body = disclaimer + (notes + "\n" if notes else f"Alpha release `v{ver}`.\n")
+              open(out, "w", encoding="utf-8").write(body)
           PY
 
           RELEASE_FLAGS=(--latest)

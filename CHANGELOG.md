@@ -2,6 +2,21 @@
 
 All notable changes to **Biseo** are documented in this file.
 
+> [!NOTE]
+> Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Breaking changes may occur between releases.
+
+## [0.2.3] - 2026-12-30
+
+### Added
+- Grouped Light & Dark theme families in **Settings → Appearance** with per-theme mode dropdowns and a **Follow System Appearance** option to automatically track macOS's light/dark schedule.
+- **Web Link** button in the Markdown formatting bar and `/url` slash command to insert external `[text](url)` links (supporting highlighted text or blank fields) with full Easy Mode round-tripping and clickable Pro Mode highlighting.
+- Custom **About Biseo** window with the Biseo icon, creator/company attribution, website and support links, copyright notice, and **PolyForm Noncommercial License 1.0.0** details.
+- Bundled **`Obligatory Disclaimer.md`** starter note and updated default starter notes (`Welcome to Biseo.md` and `Getting Started.md`) for fresh vaults.
+- Alpha software and no-warranty/no-service-agreement notices across GitHub docs, `.github/SUPPORT.md`, release notes, and the About window.
+
+### Changed
+- AI features (**Ask AI** toolbar button, menu item, AI slash commands, and AI Command Palette actions) are now hidden unless the user configures AI API settings.
+
 ## [0.2.2] - 2026-12-30
 
 ### Added

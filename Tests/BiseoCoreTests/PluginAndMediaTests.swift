@@ -1,5 +1,6 @@
 import BiseoCore
 import Foundation
+import os
 import Testing
 
 private final class TestKeyStorage: APIKeyStorage, @unchecked Sendable {
@@ -161,7 +162,12 @@ struct PluginAndMediaTests {
             }
             return (Data(#"{"id":"vid_123","status":"queued"}"#.utf8), 200)
         }
-        let client = AIAgentClient(transport: transport, keyStorage: storage)
+        let client = AIAgentClient(
+            transport: transport,
+            keyStorage: storage,
+            videoPollIntervalNanoseconds: 0,
+            maxVideoPollAttempts: 1
+        )
 
         // 1. Without dedicated keys -> falls back to default key
         _ = try await client.generateImage(prompt: "A mountain", configuration: config)
@@ -198,7 +204,12 @@ struct PluginAndMediaTests {
             return (Data(#"{"choices":[{"message":{"content":"> \"Simplicity is the ultimate sophistication.\" — Leonardo da Vinci"}}]}"#.utf8), 200)
         }
 
-        let client = AIAgentClient(transport: transport, keyStorage: storage)
+        let client = AIAgentClient(
+            transport: transport,
+            keyStorage: storage,
+            videoPollIntervalNanoseconds: 0,
+            maxVideoPollAttempts: 1
+        )
         let manager = BiseoPluginManager.makeDefault()
         let config = AIAgentConfiguration(preset: .openAI)
 
@@ -269,7 +280,12 @@ struct PluginAndMediaTests {
             }
             return (Data("{}".utf8), 404)
         }
-        let client = AIAgentClient(transport: transport, keyStorage: storage)
+        let client = AIAgentClient(
+            transport: transport,
+            keyStorage: storage,
+            videoPollIntervalNanoseconds: 0,
+            maxVideoPollAttempts: 1
+        )
         let config = AIAgentConfiguration(preset: .openRouter)
 
         let imgModels = try await client.fetchAvailableMediaModels(for: .image, configuration: config)
@@ -277,6 +293,54 @@ struct PluginAndMediaTests {
 
         let vidModels = try await client.fetchAvailableMediaModels(for: .video, configuration: config)
         #expect(vidModels == ["bytedance/seedance-2.6", "minimax/hailuo-3-max"])
+    }
+
+    @Test("Polls async OpenRouter video generation jobs until completed and downloads video bytes with auth")
+    func pollsAsyncOpenRouterVideoJobAndDownloadsContent() async throws {
+        let storage = TestKeyStorage()
+        try storage.saveAPIKey("sk-or-v1-video-key", for: AIAgentSettingsStore.keychainAccount(for: .openRouter))
+
+        let fakeMP4 = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+        let pollCounter = OSAllocatedUnfairLock(initialState: 0)
+
+        let transport = RecordingAITransport { req in
+            let urlStr = req.url?.absoluteString ?? ""
+            if req.httpMethod == "POST" && urlStr == "https://openrouter.ai/api/v1/videos" {
+                return (Data(#"{"id":"gen-vid-123","polling_url":"https://openrouter.ai/api/v1/videos/gen-vid-123","status":"pending"}"#.utf8), 200)
+            }
+            if req.httpMethod == "GET" && urlStr == "https://openrouter.ai/api/v1/videos/gen-vid-123" {
+                let count = pollCounter.withLock { state -> Int in
+                    state += 1
+                    return state
+                }
+                if count == 1 {
+                    return (Data(#"{"id":"gen-vid-123","status":"in_progress"}"#.utf8), 200)
+                }
+                return (Data(#"{"id":"gen-vid-123","status":"completed","unsigned_urls":["https://openrouter.ai/api/v1/videos/gen-vid-123/content?index=0"]}"#.utf8), 200)
+            }
+            if req.httpMethod == "GET" && urlStr == "https://openrouter.ai/api/v1/videos/gen-vid-123/content?index=0" {
+                return (fakeMP4, 200)
+            }
+            return (Data("{}".utf8), 404)
+        }
+
+        let client = AIAgentClient(
+            transport: transport,
+            keyStorage: storage,
+            videoPollIntervalNanoseconds: 0,
+            maxVideoPollAttempts: 5
+        )
+        let config = AIAgentConfiguration(preset: .openRouter)
+        let video = try await client.generateVideo(prompt: "Saturn rotating", configuration: config)
+
+        #expect(video.data == fakeMP4)
+        #expect(video.fileExtension == "mp4")
+        #expect(video.statusMessage == nil)
+
+        // Verify download request included Bearer auth header required for OpenRouter unsigned_urls
+        let downloadReq = try #require(transport.requests.last)
+        #expect(downloadReq.url?.absoluteString == "https://openrouter.ai/api/v1/videos/gen-vid-123/content?index=0")
+        #expect(downloadReq.value(forHTTPHeaderField: "Authorization") == "Bearer sk-or-v1-video-key")
     }
 
     @Test("Routes OpenRouter image generation to OpenRouter endpoint with proper headers and model resolution")
@@ -293,7 +357,12 @@ struct PluginAndMediaTests {
             }
             return (Data(#"{"data":[{"b64_json":"\#(pngB64)"}]}"#.utf8), 200)
         }
-        let client = AIAgentClient(transport: transport, keyStorage: storage)
+        let client = AIAgentClient(
+            transport: transport,
+            keyStorage: storage,
+            videoPollIntervalNanoseconds: 0,
+            maxVideoPollAttempts: 1
+        )
 
         // 1. Default OpenRouter configuration (even with legacy bare "gpt-image-1" model) routes to OpenRouter
         let config = AIAgentConfiguration(preset: .openRouter, imageModel: "gpt-image-1")

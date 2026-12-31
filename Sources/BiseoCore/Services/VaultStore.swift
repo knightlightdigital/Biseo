@@ -686,36 +686,74 @@ public final class VaultStore {
         let welcomeBody = """
         # Welcome to Biseo
 
-        Biseo is your native macOS desktop assistant built on plain, portable Markdown files.
+        Biseo is your native macOS desktop assistant built on plain, portable Markdown files. Before using Biseo in your daily workflow, please read the [[Obligatory Disclaimer]].
 
         ## Key Features
-        - **Easy & Pro Modes**: Switch between visual formatting (**Easy**) and raw Markdown (**Pro**) anytime using the toggle above.
-        - **Wiki-Links**: Click [[Getting Started]] or type any `[[New Note]]` link — clicking an uncreated link automatically creates the Markdown file!
-        - **Tasks Everywhere**: Tasks written inside any note automatically appear in the **Tasks** view.
-        - **Embedded Images**: Paste (`Cmd+V`) or drag-and-drop any image directly into a note to store it automatically in `attachments/`.
-        - **File Vault**: Store PDFs, spreadsheets, and documents in **Files** and organize them with `#tags`.
+        - **Easy & Pro Modes**: Switch between visual rich-text editing (**Easy**) and raw Markdown with syntax highlighting and optional split preview (**Pro**) anytime using the toggle above (`⌥⌘1` / `⌥⌘2`).
+        - **Slash Commands & Command Palette**: Type `/` anywhere in a note for quick Markdown formatting, tables, dividers, dates, images, and links. Press `⇧⌘P` for the app-wide Command Palette.
+        - **Wiki-Links & External Links**: Click [[Getting Started]] or type any `[[New Note]]` link — clicking an uncreated link automatically creates the Markdown file! Use **Web Link** in the formatting bar (or `/url`) to add external `[text](url)` links from highlighted text or fields.
+        - **Tasks Everywhere**: Tasks (`- [ ]` / `- [x]`) written inside any note automatically appear in the **Tasks** view with `#tag` filtering and in-place toggling.
+        - **Embedded Images & File Vault**: Paste (`⌘V`) or drag-and-drop images directly into a note to store them automatically in `attachments/`, and store arbitrary files in **Files** organized with `#tags` and QuickLook preview.
+        - **CSS Themes & System Schedule**: Open **Settings (`⌘,`) → Appearance** to pick from built-in light and dark theme families (Biseo, Catppuccin, Ayu, Dainty, GitHub, Dracula, Tokyo Night, and more), follow macOS's light/dark schedule automatically, or import custom `.css` themes.
+        - **Optional AI Assistant (BYOK)**: AI features stay hidden until you configure a provider in **Settings (`⌘,`) → AI Agent** (OpenRouter, OpenAI, Anthropic, Google Gemini, local Ollama, or custom endpoints, plus optional image/video generation).
 
         ## Quick Tasks
-        - [ ] Try switching between Easy and Pro mode #onboarding
+        - [ ] Read the [[Obligatory Disclaimer]] #onboarding
+        - [ ] Try typing `/` in a note to explore Slash Commands, or press `⇧⌘P` for the Command Palette #onboarding
+        - [ ] Try switching between Easy and Pro mode (`⌥⌘1` / `⌥⌘2`) #onboarding
         - [ ] Click [[Project Ideas]] to auto-create a linked note #onboarding
+        - [ ] Pick a theme or enable Follow System Appearance in Settings (`⌘,`) #onboarding
         - [ ] Drag a file into the Files vault and add a tag #files
         """
 
         let gettingStartedBody = """
         # Getting Started
 
-        All of your notes are stored as standard `.md` files inside your vault folder, making it easy to export or open them with any other editor.
+        All of your notes are stored as standard `.md` files inside your vault folder, making it easy to back up, export, or open them with any other editor.
 
-        Back to [[Welcome to Biseo]].
+        ## Tips & Shortcuts
+        - **Formatting & Links**: Highlight text and click **Web Link** in the formatting bar to turn it into a clickable external link, or click **Link Note** to insert a `[[Wiki-Link]]`.
+        - **Inline Slash Commands (`/`)**: Type `/h1`, `/todo`, `/table`, `/url`, `/photo`, `/date`, and more right where you're writing.
+        - **Inspector (`⌥⌘I`)**: Toggle the right-hand inspector to see outgoing links, backlinks, and tasks for the current note.
+        - **Themes (`⌘,`)**: Choose Light, Dark, or **Auto (System)** for theme families that include both modes, or drop custom `.css` files into `~/Library/Application Support/Biseo/Themes`.
+        - **Optional AI Agent (`⌘,`)**: If you want AI writing or media generation, add your API key (or choose local Ollama) in **Settings → AI Agent** to unlock **Ask AI (`⌘K`)** and AI slash commands.
 
-        - [ ] Import an existing Markdown folder via File > Import Markdown #setup
+        See also: [[Welcome to Biseo]] · [[Obligatory Disclaimer]]
+
+        ## Setup Checklist
+        - [ ] Import an existing Markdown folder via **File → Import Markdown Files or Folder...** (`⇧⌘I`) #setup
+        - [ ] Set up regular backups for your vault folder #setup
         - [x] Create your Biseo vault #setup
+        """
+
+        let disclaimerBody = """
+        # Obligatory Disclaimer
+
+        The Biseo app is a personal project that I am opening up to the wider world to get useful feedback and possible feature requests. It is alpha software and does not come with any warranty. While I wouldn't do it purposely, it is entirely possible that, through unforseen error, it could completely bork your data. I highly encourage you to keep backups of your files if you decide to use Biseo as part of your daily workflow.
+
+        ## Feature Requests
+
+        Anyone is welcome to file bug reports or feature requests via the [Github Repository](https://github.com/knightlightdigital/Biseo/issues). Features will be prioritized by upvotes and completed as time allows. Anyone who wishes to contribute can download the code, make changes, and create a pull request.
+
+        ## Related Disclaimers
+
+        Biseo includes AI features which require you to plugin your own API keys from OpenRouter. Please remember you are responsible for any charges incurred through your OpenRouter account. Image and video models, which Biseo supports, can get extremely expensive. Make sure you know what you're doing if you integrate AI services in the app.
+
+        A helpful note: OpenRouter has a number of models (such as Z.ai GLM Free) that are free to use and good for general purposes. Other providers such as DeepSeek and Kimi provide more advanced models that are inexpensive and more capable. Biseo makes it easy to select other models in the AI settings panel so try them out and see what works best for you.
+
+        ## Contact
+
+        E-mail: [david@knightlight.digital](mailto:david@knightlight.digital)
+        Web: [Knightlight Digital LLC](https://knightlight.digital)
+        Github: [https://github.com/knightlightdigital/Biseo](https://github.com/knightlightdigital/Biseo)
         """
 
         let rawWelcome = MarkdownParser.serialize(title: nil, frontmatterTags: ["welcome", "guide"], body: welcomeBody)
         let rawGettingStarted = MarkdownParser.serialize(title: nil, frontmatterTags: ["guide"], body: gettingStartedBody)
+        let rawDisclaimer = MarkdownParser.serialize(title: nil, frontmatterTags: ["welcome", "disclaimer"], body: disclaimerBody)
 
         try? fileSystem.writeString(rawWelcome, relativePath: "Welcome to Biseo.md")
         try? fileSystem.writeString(rawGettingStarted, relativePath: "Getting Started.md")
+        try? fileSystem.writeString(rawDisclaimer, relativePath: "Obligatory Disclaimer.md")
     }
 }

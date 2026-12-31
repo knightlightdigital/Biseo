@@ -58,10 +58,12 @@ public final class BiseoPluginManager: BiseoPluginRegistrar, @unchecked Sendable
         paletteCommands.register(command)
     }
 
-    /// Creates a plugin manager preloaded with Biseo's built-in plugins (`CoreBiseoPlugin` and `AIBiseoPlugin`).
-    public static func makeDefault() -> BiseoPluginManager {
+    /// Creates a plugin manager preloaded with Biseo's built-in plugins (`CoreBiseoPlugin` and optionally `AIBiseoPlugin`).
+    public static func makeDefault(includeAI: Bool = true) -> BiseoPluginManager {
         let manager = BiseoPluginManager()
-        manager.register(AIBiseoPlugin())
+        if includeAI {
+            manager.register(AIBiseoPlugin())
+        }
         manager.register(CoreBiseoPlugin())
         return manager
     }

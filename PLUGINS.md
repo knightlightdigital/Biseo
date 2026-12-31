@@ -1,5 +1,8 @@
 # Biseo Plugin Standard
 
+> [!WARNING]
+> Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Plugin APIs may change without notice between alpha releases.
+
 Biseo provides a programmatic Swift plugin architecture in `BiseoCore` so built-in and future plugins can extend two cleanly separated surfaces:
 
 1. **Inline Slash Commands (`/`)** — Document-level commands triggered by typing `/` anywhere in a note (Easy Mode or Pro Mode). Registered via `SlashCommandRegistry`.

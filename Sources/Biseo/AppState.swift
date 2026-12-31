@@ -28,7 +28,7 @@ final class AppState {
     var showCommandPalette: Bool = false
     var apiKeyRevision: Int = 0
     let apiKeyStorage: APIKeyStorage = DefaultAPIKeyStorage()
-    let pluginManager: BiseoPluginManager = BiseoPluginManager.makeDefault()
+    let pluginManager: BiseoPluginManager = BiseoPluginManager.makeDefault(includeAI: false)
 
     /// Callbacks bound by the currently active `NoteEditorWorkspace` so palette commands
     /// can insert generated Markdown or images directly at the cursor.
@@ -39,22 +39,185 @@ final class AppState {
 
     // CSS Theme State
     var availableThemes: [BiseoTheme] = ThemeLibrary.loadAllThemes()
+    var themeFamilies: [BiseoThemeFamily] = ThemeLibrary.groupThemes(ThemeLibrary.loadAllThemes())
     var activeTheme: BiseoTheme = .defaultHanji
+    var followSystemAppearance: Bool = UserDefaults.standard.bool(forKey: ThemeLibrary.followSystemAppearanceDefaultsKey)
+    var systemAppearance: ThemeAppearance = AppState.detectSystemAppearance()
+    var preferredLightVariants: [String: String] = (UserDefaults.standard.dictionary(forKey: ThemeLibrary.preferredLightVariantsDefaultsKey) as? [String: String]) ?? [:]
+    var preferredDarkVariants: [String: String] = (UserDefaults.standard.dictionary(forKey: ThemeLibrary.preferredDarkVariantsDefaultsKey) as? [String: String]) ?? [:]
+
+    @ObservationIgnored
+    private nonisolated(unsafe) var appearanceObservation: NSKeyValueObservation?
+    @ObservationIgnored
+    private nonisolated(unsafe) var distributedAppearanceObserver: NSObjectProtocol?
 
     init() {
         reloadThemes(vaultRootURL: nil)
+        startObservingSystemAppearance()
+        syncAIPluginRegistration()
+    }
+
+    deinit {
+        appearanceObservation?.invalidate()
+        if let observer = distributedAppearanceObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+        }
+    }
+
+    var activeThemeFamily: BiseoThemeFamily {
+        themeFamilies.first(where: { family in
+            family.themes.contains(where: { $0.id == activeTheme.id })
+        }) ?? themeFamilies.first ?? BiseoThemeFamily(
+            id: "biseo",
+            name: "Biseo",
+            author: "Biseo",
+            isBuiltIn: true,
+            themes: [.defaultHanji]
+        )
+    }
+
+    var isFollowingSystemAppearance: Bool {
+        followSystemAppearance && activeThemeFamily.supportsLightAndDark
     }
 
     func reloadThemes(vaultRootURL: URL?) {
         let loaded = ThemeLibrary.loadAllThemes(vaultRootURL: vaultRootURL)
         availableThemes = loaded
+        themeFamilies = ThemeLibrary.groupThemes(loaded)
+        systemAppearance = Self.detectSystemAppearance()
+
         let savedID = UserDefaults.standard.string(forKey: ThemeLibrary.activeThemeDefaultsKey) ?? BiseoTheme.defaultHanji.id
-        activeTheme = loaded.first(where: { $0.id == savedID }) ?? loaded.first ?? .defaultHanji
+        let savedTheme = loaded.first(where: { $0.id == savedID }) ?? loaded.first ?? .defaultHanji
+
+        if followSystemAppearance,
+           let family = themeFamilies.first(where: { $0.themes.contains(where: { $0.id == savedTheme.id }) }),
+           family.supportsLightAndDark {
+            activeTheme = resolvedTheme(for: family, appearance: systemAppearance)
+            UserDefaults.standard.set(activeTheme.id, forKey: ThemeLibrary.activeThemeDefaultsKey)
+        } else {
+            activeTheme = savedTheme
+        }
+
+        // Attach KVO observer once NSApp is initialized (e.g. from onAppear)
+        if appearanceObservation == nil, let app = NSApp {
+            appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshSystemAppearance()
+                }
+            }
+        }
     }
 
-    func selectTheme(_ theme: BiseoTheme) {
+    func selectTheme(_ theme: BiseoTheme, disableFollowSystem: Bool = true) {
+        if disableFollowSystem {
+            followSystemAppearance = false
+            UserDefaults.standard.set(false, forKey: ThemeLibrary.followSystemAppearanceDefaultsKey)
+        }
+        recordPreferredVariant(theme)
         activeTheme = theme
         UserDefaults.standard.set(theme.id, forKey: ThemeLibrary.activeThemeDefaultsKey)
+    }
+
+    func selectThemeFamily(_ family: BiseoThemeFamily) {
+        if followSystemAppearance && family.supportsLightAndDark {
+            let resolved = resolvedTheme(for: family, appearance: systemAppearance)
+            activeTheme = resolved
+            UserDefaults.standard.set(resolved.id, forKey: ThemeLibrary.activeThemeDefaultsKey)
+        } else {
+            let resolved = previewTheme(for: family)
+            activeTheme = resolved
+            UserDefaults.standard.set(resolved.id, forKey: ThemeLibrary.activeThemeDefaultsKey)
+        }
+    }
+
+    func setFollowSystemAppearance(_ enabled: Bool, for family: BiseoThemeFamily? = nil) {
+        let targetFamily = family ?? activeThemeFamily
+        guard targetFamily.supportsLightAndDark || !enabled else { return }
+
+        followSystemAppearance = enabled
+        UserDefaults.standard.set(enabled, forKey: ThemeLibrary.followSystemAppearanceDefaultsKey)
+
+        if enabled {
+            systemAppearance = Self.detectSystemAppearance()
+            let resolved = resolvedTheme(for: targetFamily, appearance: systemAppearance)
+            activeTheme = resolved
+            UserDefaults.standard.set(resolved.id, forKey: ThemeLibrary.activeThemeDefaultsKey)
+        }
+    }
+
+    func previewTheme(for family: BiseoThemeFamily) -> BiseoTheme {
+        if family.themes.contains(where: { $0.id == activeTheme.id }) {
+            return activeTheme
+        }
+        let targetAppearance = (followSystemAppearance && family.supportsLightAndDark)
+            ? systemAppearance
+            : activeTheme.appearance
+        return resolvedTheme(for: family, appearance: targetAppearance)
+    }
+
+    func resolvedTheme(for family: BiseoThemeFamily, appearance: ThemeAppearance) -> BiseoTheme {
+        family.resolvedTheme(
+            for: appearance,
+            preferredLightID: preferredLightVariants[family.id],
+            preferredDarkID: preferredDarkVariants[family.id]
+        )
+    }
+
+    private func recordPreferredVariant(_ theme: BiseoTheme) {
+        guard let family = themeFamilies.first(where: { $0.themes.contains(where: { $0.id == theme.id }) }) else {
+            return
+        }
+        switch theme.appearance {
+        case .light:
+            preferredLightVariants[family.id] = theme.id
+            UserDefaults.standard.set(preferredLightVariants, forKey: ThemeLibrary.preferredLightVariantsDefaultsKey)
+        case .dark:
+            preferredDarkVariants[family.id] = theme.id
+            UserDefaults.standard.set(preferredDarkVariants, forKey: ThemeLibrary.preferredDarkVariantsDefaultsKey)
+        }
+    }
+
+    private func startObservingSystemAppearance() {
+        distributedAppearanceObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshSystemAppearance()
+            }
+        }
+
+        if let app = NSApp {
+            appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshSystemAppearance()
+                }
+            }
+        }
+    }
+
+    func refreshSystemAppearance() {
+        let detected = Self.detectSystemAppearance()
+        guard detected != systemAppearance else { return }
+        systemAppearance = detected
+
+        if followSystemAppearance && activeThemeFamily.supportsLightAndDark {
+            let resolved = resolvedTheme(for: activeThemeFamily, appearance: detected)
+            if resolved.id != activeTheme.id {
+                activeTheme = resolved
+                UserDefaults.standard.set(resolved.id, forKey: ThemeLibrary.activeThemeDefaultsKey)
+            }
+        }
+    }
+
+    private static func detectSystemAppearance() -> ThemeAppearance {
+        if let app = NSApp, app.appearance == nil {
+            let match = app.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
+            return match == .darkAqua ? .dark : .light
+        }
+        let style = UserDefaults.standard.string(forKey: "AppleInterfaceStyle")
+        return style?.caseInsensitiveCompare("Dark") == .orderedSame ? .dark : .light
     }
 
     func importCSSTheme(vaultRootURL: URL?) {
@@ -73,8 +236,23 @@ final class AppState {
         }
     }
 
+    var isAIConfigured: Bool {
+        _ = apiKeyRevision
+        return aiConfiguration.isConfigured(using: apiKeyStorage)
+    }
+
+    func syncAIPluginRegistration() {
+        if isAIConfigured {
+            pluginManager.register(AIBiseoPlugin())
+        } else {
+            pluginManager.unregister(pluginID: AIBiseoPlugin.pluginID)
+            showAskAISheet = false
+        }
+    }
+
     func saveAIConfiguration() {
         AIAgentSettingsStore.saveConfiguration(aiConfiguration)
+        syncAIPluginRegistration()
     }
 
     func loadAPIKey(for preset: AIProviderPreset) -> String? {
@@ -92,12 +270,14 @@ final class AppState {
         let account = AIAgentSettingsStore.keychainAccount(for: preset)
         try apiKeyStorage.saveAPIKey(key, for: account)
         apiKeyRevision += 1
+        syncAIPluginRegistration()
     }
 
     func deleteAPIKey(for preset: AIProviderPreset) throws {
         let account = AIAgentSettingsStore.keychainAccount(for: preset)
         try apiKeyStorage.deleteAPIKey(for: account)
         apiKeyRevision += 1
+        syncAIPluginRegistration()
     }
 
     func loadMediaAPIKey(for capability: AIMediaCapability) -> String? {

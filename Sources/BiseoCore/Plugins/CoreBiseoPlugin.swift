@@ -269,6 +269,24 @@ public struct CoreBiseoPlugin: BiseoPlugin {
         ))
 
         registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "\(Self.pluginID).slash.url",
+            trigger: "url",
+            aliases: ["weblink", "extlink", "href"],
+            title: "External Link",
+            subtitle: "Insert a Markdown web link (`[text](url)`)",
+            systemImage: "globe",
+            category: "Insert",
+            pluginID: Self.pluginID,
+            handler: { ctx in
+                let raw = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty {
+                    return .insertMarkdown("[\(raw)](\(raw))")
+                }
+                return .applyFormat(.externalLinkPrompt)
+            }
+        ))
+
+        registrar.registerSlashCommand(SlashCommandDefinition(
             id: "\(Self.pluginID).slash.date",
             trigger: "date",
             aliases: ["today"],

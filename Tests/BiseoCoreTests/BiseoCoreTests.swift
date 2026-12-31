@@ -76,6 +76,18 @@ struct BiseoCoreTests {
         #expect(roundTripped.contains("- Bullet item"))
         #expect(roundTripped.contains("- [ ] Open task"))
         #expect(roundTripped.contains("- [x] Done task"))
+
+        let withVideo = "# Clips\n\n[🎬 Saturn rotating](attachments/ai-video-123.mp4)\n"
+        let videoAttr = MarkdownRichTextConverter.attributedString(from: withVideo, vaultRootURL: nil)
+        var foundVideoPath: String?
+        videoAttr.enumerateAttribute(.biseoVideoRelativePath, in: NSRange(location: 0, length: videoAttr.length), options: []) { val, _, _ in
+            if let path = val as? String {
+                foundVideoPath = path
+            }
+        }
+        #expect(foundVideoPath == "attachments/ai-video-123.mp4")
+        let videoRoundTripped = MarkdownRichTextConverter.markdown(from: videoAttr)
+        #expect(videoRoundTripped.contains("[🎬 Saturn rotating](attachments/ai-video-123.mp4)"))
     }
 
     @Test("Auto-creates linked notes on wiki-link navigation and tracks backlinks")
@@ -252,5 +264,43 @@ struct BiseoCoreTests {
         // 6. Changing leading H1 heading overrides stale frontmatter title
         store.saveNoteBody("# Q2: Launch Plan\n\nDetails\n", for: specialPath)
         #expect(store.note(at: specialPath)?.title == "Q2: Launch Plan")
+    }
+
+    @Test("Easy mode round-trips external Markdown links and normalizes URLs")
+    @MainActor
+    func roundTripsExternalLinks() {
+        let md = "Visit [Knightlight Digital](https://knightlight.digital) or email [Support](mailto:david@knightlight.digital)."
+        let attributed = MarkdownRichTextConverter.attributedString(from: md, vaultRootURL: nil)
+        let roundTripped = MarkdownRichTextConverter.markdown(from: attributed)
+
+        #expect(attributed.string == "Visit Knightlight Digital or email Support.")
+        #expect(roundTripped == md)
+
+        #expect(MarkdownRichTextConverter.normalizedExternalURLString("knightlight.digital") == "https://knightlight.digital")
+        #expect(MarkdownRichTextConverter.normalizedExternalURLString("https://knightlight.digital") == "https://knightlight.digital")
+        #expect(MarkdownRichTextConverter.normalizedExternalURLString("david@knightlight.digital") == "mailto:david@knightlight.digital")
+
+        let manager = BiseoPluginManager.makeDefault(includeAI: false)
+        #expect(manager.slashCommands.command(forTrigger: "url") != nil)
+        #expect(manager.slashCommands.command(forTrigger: "weblink") != nil)
+    }
+
+    @Test("Seeds default starter notes including Obligatory Disclaimer on fresh vaults")
+    @MainActor
+    func seedsStarterNotesWithDisclaimer() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: true)
+        let welcome = try #require(store.note(at: "Welcome to Biseo.md"))
+        let gettingStarted = try #require(store.note(at: "Getting Started.md"))
+        let disclaimer = try #require(store.note(at: "Obligatory Disclaimer.md"))
+
+        #expect(welcome.outgoingLinks.contains { $0.target == "Obligatory Disclaimer" })
+        #expect(welcome.outgoingLinks.contains { $0.target == "Getting Started" })
+        #expect(gettingStarted.outgoingLinks.contains { $0.target == "Obligatory Disclaimer" })
+        #expect(disclaimer.title == "Obligatory Disclaimer")
+        #expect(disclaimer.body.contains("alpha software"))
+        #expect(disclaimer.body.contains("https://github.com/knightlightdigital/Biseo/issues"))
     }
 }

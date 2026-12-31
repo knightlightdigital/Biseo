@@ -1,5 +1,8 @@
 # Biseo CSS Color Schemes
 
+> [!NOTE]
+> Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Theme variables and metadata keys may evolve between alpha releases.
+
 Biseo uses **standard CSS custom properties (`:root { --biseo-*: ...; }`)** for all color schemes so themes are easy to tweak, share, and contribute.
 
 ## Built-In Themes
@@ -38,6 +41,8 @@ You can add a `.css` theme in any of three ways:
 /*
  * @theme-name: My Custom Theme
  * @theme-id: my-custom-theme
+ * @theme-family: My Custom Theme
+ * @theme-variant: Light
  * @theme-author: Your Name
  * @theme-appearance: light
  * @theme-description: Short description of your palette.

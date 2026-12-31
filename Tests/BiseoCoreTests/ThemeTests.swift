@@ -104,4 +104,84 @@ struct ThemeTests {
             #expect(theme.accent != BiseoTheme.defaultHanji.accent)
         }
     }
+
+    @Test("Groups bundled themes into light/dark families and resolves variants for system appearance")
+    func groupsBundledThemesIntoFamilies() throws {
+        let themes = ThemeLibrary.loadAllThemes()
+        let families = ThemeLibrary.groupThemes(themes)
+        let byID = Dictionary(uniqueKeysWithValues: families.map { ($0.id, $0) })
+
+        // Biseo family is first and pairs Hanji (Light) + Sumi (Dark)
+        let biseo = try #require(families.first)
+        #expect(biseo.id == "biseo")
+        #expect(biseo.name == "Biseo")
+        #expect(biseo.supportsLightAndDark)
+        #expect(biseo.resolvedTheme(for: .light).id == "biseo-hanji")
+        #expect(biseo.resolvedTheme(for: .dark).id == "biseo-sumi")
+        #expect(biseo.variantLabel(for: biseo.resolvedTheme(for: .light)) == "Hanji (Light)")
+        #expect(biseo.variantLabel(for: biseo.resolvedTheme(for: .dark)) == "Sumi (Dark)")
+
+        // Catppuccin groups Latte + Frappé + Macchiato + Mocha
+        let catppuccin = try #require(byID["catppuccin"])
+        #expect(catppuccin.supportsLightAndDark)
+        #expect(catppuccin.themes.count == 4)
+        #expect(catppuccin.resolvedTheme(for: .light).id == "catppuccin-latte")
+        #expect(catppuccin.resolvedTheme(for: .dark).id == "catppuccin-mocha")
+        #expect(catppuccin.resolvedTheme(for: .dark, preferredDarkID: "catppuccin-frappe").id == "catppuccin-frappe")
+
+        // GitHub, Dainty, and Ayu pair light and dark modes
+        let github = try #require(byID["github"])
+        #expect(github.supportsLightAndDark)
+        #expect(github.variantLabel(for: github.resolvedTheme(for: .light)) == "Light")
+        #expect(github.variantLabel(for: github.resolvedTheme(for: .dark)) == "Dark")
+
+        let dainty = try #require(byID["dainty"])
+        #expect(dainty.supportsLightAndDark)
+
+        let ayu = try #require(byID["ayu"])
+        #expect(ayu.supportsLightAndDark)
+        #expect(ayu.themes.count == 3)
+        #expect(ayu.resolvedTheme(for: .dark).id == "ayu-dark")
+        #expect(ayu.resolvedTheme(for: .dark, preferredDarkID: "ayu-mirage").id == "ayu-mirage")
+
+        // Standalone dark-only theme keeps its full name
+        let atomOneDark = try #require(byID["atom-one-dark"])
+        #expect(atomOneDark.name == "Atom One Dark")
+        #expect(!atomOneDark.supportsLightAndDark)
+        #expect(!atomOneDark.hasMultipleVariants)
+    }
+
+    @Test("Auto-groups custom Light/Dark CSS themes without explicit @theme-family metadata")
+    func autoGroupsCustomLightAndDarkThemes() throws {
+        let light = CSSThemeParser.parse(
+            css: """
+            /*
+             * @theme-name: Solarized Light
+             * @theme-id: solarized-light
+             * @theme-appearance: light
+             */
+            :root { --biseo-bg: #FDF6E3; }
+            """,
+            fallbackID: "solarized-light"
+        )
+        let dark = CSSThemeParser.parse(
+            css: """
+            /*
+             * @theme-name: Solarized Dark
+             * @theme-id: solarized-dark
+             * @theme-appearance: dark
+             */
+            :root { --biseo-bg: #002B36; }
+            """,
+            fallbackID: "solarized-dark"
+        )
+
+        let families = ThemeLibrary.groupThemes([light, dark])
+        #expect(families.count == 1)
+        let solarized = try #require(families.first)
+        #expect(solarized.name == "Solarized")
+        #expect(solarized.supportsLightAndDark)
+        #expect(solarized.resolvedTheme(for: .light).id == "solarized-light")
+        #expect(solarized.resolvedTheme(for: .dark).id == "solarized-dark")
+    }
 }

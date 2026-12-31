@@ -14,6 +14,7 @@ public enum SlashFormatAction: String, Equatable, Sendable {
     case blockquote
     case inlineCode
     case wikiLinkPrompt
+    case externalLinkPrompt
     case imagePicker
 }
 

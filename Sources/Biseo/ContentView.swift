@@ -206,6 +206,7 @@ struct ContentView: View {
             TasksView()
         case .files:
             FilesVaultView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .allNotes, .noteFolder, .tag:
             HSplitView {
                 notesListPane

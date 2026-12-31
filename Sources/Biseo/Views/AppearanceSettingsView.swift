@@ -11,32 +11,42 @@ struct AppearanceSettingsView: View {
         var id: String { rawValue }
     }
 
+    private enum FamilyModeSelection: Hashable {
+        case followSystem
+        case theme(String)
+    }
+
     @Environment(VaultStore.self) private var store
     @Environment(AppState.self) private var appState
     @State private var appearanceFilter: AppearanceFilter = .all
     @State private var searchQuery: String = ""
 
-    private var filteredThemes: [BiseoTheme] {
+    private var filteredFamilies: [BiseoThemeFamily] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return appState.availableThemes.filter { theme in
+        return appState.themeFamilies.filter { family in
             switch appearanceFilter {
             case .all:
                 break
             case .light:
-                guard theme.appearance == .light else { return false }
+                guard !family.lightThemes.isEmpty else { return false }
             case .dark:
-                guard theme.appearance == .dark else { return false }
+                guard !family.darkThemes.isEmpty else { return false }
             }
 
             guard !query.isEmpty else { return true }
-            return theme.name.lowercased().contains(query)
-                || theme.author.lowercased().contains(query)
-                || theme.description.lowercased().contains(query)
+            if family.name.lowercased().contains(query) || family.author.lowercased().contains(query) {
+                return true
+            }
+            return family.themes.contains { theme in
+                theme.name.lowercased().contains(query)
+                    || theme.description.lowercased().contains(query)
+                    || (theme.variantName?.lowercased().contains(query) ?? false)
+            }
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Color Schemes (CSS)")
@@ -56,6 +66,8 @@ struct AppearanceSettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
+
+            systemScheduleCard
 
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
@@ -88,58 +100,8 @@ struct AppearanceSettingsView: View {
             }
 
             List {
-                ForEach(filteredThemes) { theme in
-                    let isSelected = appState.activeTheme.id == theme.id
-                    Button {
-                        appState.selectTheme(theme)
-                    } label: {
-                        HStack(spacing: 12) {
-                            // Palette swatch preview
-                            HStack(spacing: 3) {
-                                swatch(theme.background.color, border: theme.border.color)
-                                swatch(theme.text.color, border: theme.border.color)
-                                swatch(theme.accent.color, border: theme.border.color)
-                                swatch(theme.accentSoft.color, border: theme.border.color)
-                            }
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(theme.name)
-                                        .font(.headline)
-                                    Text(theme.appearance == .dark ? "Dark" : "Light")
-                                        .font(.caption2)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1)
-                                        .background(Color.secondary.opacity(0.15), in: Capsule())
-                                    if !theme.isBuiltIn {
-                                        Text("Custom")
-                                            .font(.caption2)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1)
-                                            .background(theme.tagBackground.color, in: Capsule())
-                                            .foregroundStyle(theme.tagText.color)
-                                    }
-                                }
-                                Text(theme.description)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                                Text("By \(theme.author)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
-
-                            Spacer()
-
-                            if isSelected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(appState.activeTheme.accent.color)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                ForEach(filteredFamilies) { family in
+                    themeFamilyRow(family)
                 }
             }
             .listStyle(.bordered(alternatesRowBackgrounds: false))
@@ -167,6 +129,180 @@ struct AppearanceSettingsView: View {
             }
         }
         .padding(16)
+    }
+
+    private var systemScheduleCard: some View {
+        let activeFamily = appState.activeThemeFamily
+        let canFollowSystem = activeFamily.supportsLightAndDark
+        let currentOSLabel = appState.systemAppearance == .dark ? "Dark" : "Light"
+
+        return HStack(spacing: 10) {
+            Image(systemName: "circle.lefthalf.filled")
+                .font(.title3)
+                .foregroundStyle(canFollowSystem ? appState.activeTheme.accent.color : .secondary)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Follow System Appearance")
+                    .font(.subheadline.weight(.medium))
+                if !canFollowSystem {
+                    Text("\(activeFamily.name) only has a \(activeFamily.darkThemes.isEmpty ? "light" : "dark") mode. Choose a Light & Dark theme to follow macOS.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if appState.followSystemAppearance {
+                    Text("Automatically matching macOS schedule for \(activeFamily.name) (currently \(currentOSLabel)).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Automatically switch \(activeFamily.name) between light and dark modes with macOS.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            Toggle(
+                "Follow System Appearance",
+                isOn: Binding(
+                    get: { canFollowSystem && appState.followSystemAppearance },
+                    set: { newValue in
+                        appState.setFollowSystemAppearance(newValue, for: activeFamily)
+                    }
+                )
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .disabled(!canFollowSystem)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func themeFamilyRow(_ family: BiseoThemeFamily) -> some View {
+        let isSelected = appState.activeThemeFamily.id == family.id
+        let preview = appState.previewTheme(for: family)
+
+        HStack(spacing: 12) {
+            Button {
+                appState.selectThemeFamily(family)
+            } label: {
+                HStack(spacing: 12) {
+                    // Palette swatch preview
+                    HStack(spacing: 3) {
+                        swatch(preview.background.color, border: preview.border.color)
+                        swatch(preview.text.color, border: preview.border.color)
+                        swatch(preview.accent.color, border: preview.border.color)
+                        swatch(preview.accentSoft.color, border: preview.border.color)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(family.name)
+                                .font(.headline)
+
+                            modeBadge(for: family)
+
+                            if !family.isBuiltIn {
+                                Text("Custom")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(preview.tagBackground.color, in: Capsule())
+                                    .foregroundStyle(preview.tagText.color)
+                            }
+                        }
+
+                        Text(preview.description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+
+                        Text("By \(family.author)")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if family.hasMultipleVariants {
+                variantPicker(for: family, preview: preview, isSelected: isSelected)
+            }
+
+            Group {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(appState.activeTheme.accent.color)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: 18, height: 18)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func modeBadge(for family: BiseoThemeFamily) -> some View {
+        let label: String
+        if family.supportsLightAndDark {
+            label = "Light & Dark"
+        } else if family.darkThemes.isEmpty {
+            label = "Light"
+        } else {
+            label = "Dark"
+        }
+
+        return Text(label)
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
+    }
+
+    private func variantPicker(
+        for family: BiseoThemeFamily,
+        preview: BiseoTheme,
+        isSelected: Bool
+    ) -> some View {
+        let selectionBinding = Binding<FamilyModeSelection>(
+            get: {
+                if isSelected && appState.followSystemAppearance && family.supportsLightAndDark {
+                    return .followSystem
+                }
+                return .theme(preview.id)
+            },
+            set: { newSelection in
+                switch newSelection {
+                case .followSystem:
+                    appState.setFollowSystemAppearance(true, for: family)
+                case .theme(let themeID):
+                    if let chosen = family.themes.first(where: { $0.id == themeID }) {
+                        appState.selectTheme(chosen)
+                    }
+                }
+            }
+        )
+
+        return Picker("Mode", selection: selectionBinding) {
+            if family.supportsLightAndDark {
+                Text("Auto (System)")
+                    .tag(FamilyModeSelection.followSystem)
+                Divider()
+            }
+            ForEach(family.themes) { variant in
+                Text(family.variantLabel(for: variant))
+                    .tag(FamilyModeSelection.theme(variant.id))
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
     }
 
     private func swatch(_ color: Color, border: Color) -> some View {

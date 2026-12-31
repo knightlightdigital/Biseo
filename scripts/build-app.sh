@@ -124,6 +124,8 @@ ${ICON_PLIST_ENTRY}
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 David Knighton, Knightlight Digital LLC. PolyForm Noncommercial License 1.0.0.</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
 </dict>

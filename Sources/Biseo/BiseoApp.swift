@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct BiseoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var store = VaultStore()
     @State private var appState = AppState()
 
@@ -26,6 +27,12 @@ struct BiseoApp: App {
         }
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Biseo") {
+                    openWindow(id: "about")
+                }
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("New Note") {
                     if let created = store.createNote(inFolder: appState.activeNoteFolder) {
@@ -89,13 +96,15 @@ struct BiseoApp: App {
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
 
-                Button("Ask AI to Write...") {
-                    if appState.selectedNotePath != nil {
-                        appState.showAskAISheet = true
+                if appState.isAIConfigured {
+                    Button("Ask AI to Write...") {
+                        if appState.selectedNotePath != nil {
+                            appState.showAskAISheet = true
+                        }
                     }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(appState.selectedNotePath == nil)
                 }
-                .keyboardShortcut("k", modifiers: .command)
-                .disabled(appState.selectedNotePath == nil)
 
                 Button("Refresh Vault") {
                     store.refreshAll()
@@ -111,6 +120,15 @@ struct BiseoApp: App {
                 .tint(appState.activeTheme.accent.color)
                 .preferredColorScheme(appState.activeTheme.colorScheme)
         }
+
+        Window("About Biseo", id: "about") {
+            AboutBiseoView()
+                .environment(appState)
+                .tint(appState.activeTheme.accent.color)
+                .preferredColorScheme(appState.activeTheme.colorScheme)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
     }
 }
 

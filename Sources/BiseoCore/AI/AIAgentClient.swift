@@ -96,13 +96,19 @@ public final class URLSessionAITransport: AIHTTPTransport, Sendable {
 public final class AIAgentClient: Sendable {
     private let transport: AIHTTPTransport
     private let keyStorage: APIKeyStorage
+    private let videoPollIntervalNanoseconds: UInt64
+    private let maxVideoPollAttempts: Int
 
     public init(
         transport: AIHTTPTransport = URLSessionAITransport(),
-        keyStorage: APIKeyStorage = DefaultAPIKeyStorage()
+        keyStorage: APIKeyStorage = DefaultAPIKeyStorage(),
+        videoPollIntervalNanoseconds: UInt64 = 3_000_000_000,
+        maxVideoPollAttempts: Int = 100
     ) {
         self.transport = transport
         self.keyStorage = keyStorage
+        self.videoPollIntervalNanoseconds = videoPollIntervalNanoseconds
+        self.maxVideoPollAttempts = maxVideoPollAttempts
     }
 
     /// Generates Markdown content using the configured AI agent.
@@ -337,6 +343,115 @@ public final class AIAgentClient: Sendable {
             throw AIAgentError.invalidResponseFormat
         }
 
+        if let immediate = try await resolveVideoFromPayload(
+            json,
+            apiKey: apiKey,
+            baseHost: url.host?.lowercased(),
+            isOpenRouter: isOpenRouterEndpoint
+        ) {
+            return immediate
+        }
+
+        if let jobID = json["id"] as? String {
+            let trimmedBase = endpoint.hasSuffix("/") ? String(endpoint.dropLast()) : endpoint
+            let pollURL: URL
+            if let pollingStr = json["polling_url"] as? String, let parsed = URL(string: pollingStr) {
+                pollURL = parsed
+            } else if let constructed = URL(string: "\(trimmedBase)/\(jobID)") {
+                pollURL = constructed
+            } else {
+                throw AIAgentError.invalidEndpointURL("\(trimmedBase)/\(jobID)")
+            }
+
+            var lastStatus = (json["status"] as? String) ?? "pending"
+
+            for _ in 0..<maxVideoPollAttempts {
+                if videoPollIntervalNanoseconds > 0 {
+                    try await Task.sleep(nanoseconds: videoPollIntervalNanoseconds)
+                }
+
+                var pollReq = URLRequest(url: pollURL)
+                pollReq.httpMethod = "GET"
+                pollReq.timeoutInterval = 30
+                if let apiKey, !apiKey.isEmpty {
+                    pollReq.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+                }
+                if isOpenRouterEndpoint {
+                    pollReq.setValue("https://biseo.local", forHTTPHeaderField: "HTTP-Referer")
+                    pollReq.setValue("Biseo", forHTTPHeaderField: "X-Title")
+                }
+
+                let (pollData, pollResp) = try await transport.send(pollReq)
+                guard (200...299).contains(pollResp.statusCode) else {
+                    let message = Self.extractErrorMessage(from: pollData) ?? HTTPURLResponse.localizedString(forStatusCode: pollResp.statusCode)
+                    throw AIAgentError.httpError(statusCode: pollResp.statusCode, message: message)
+                }
+
+                guard let pollJSON = try? JSONSerialization.jsonObject(with: pollData) as? [String: Any] else {
+                    continue
+                }
+
+                if let resolved = try await resolveVideoFromPayload(
+                    pollJSON,
+                    apiKey: apiKey,
+                    baseHost: url.host?.lowercased(),
+                    isOpenRouter: isOpenRouterEndpoint
+                ) {
+                    return resolved
+                }
+
+                let statusRaw = (pollJSON["status"] as? String) ?? lastStatus
+                lastStatus = statusRaw
+                let statusLower = statusRaw.lowercased()
+
+                if statusLower == "completed" || statusLower == "succeeded" || statusLower == "done" {
+                    // OpenAI-compatible `/v1/videos/{id}/content` binary download fallback
+                    if let contentURL = URL(string: "\(trimmedBase)/\(jobID)/content") {
+                        return try await downloadVideo(
+                            from: contentURL,
+                            apiKey: apiKey,
+                            attachAuth: true,
+                            isOpenRouter: isOpenRouterEndpoint
+                        )
+                    }
+                    break
+                }
+
+                if statusLower == "failed" || statusLower == "cancelled" || statusLower == "canceled" || statusLower == "expired" || statusLower == "error" {
+                    let detail = Self.extractErrorMessage(from: pollData) ?? "Video generation \(statusRaw)."
+                    throw AIAgentError.httpError(statusCode: 500, message: detail)
+                }
+            }
+
+            return AIGeneratedVideo(
+                data: nil,
+                remoteURL: nil,
+                fileExtension: "mp4",
+                statusMessage: "Video generation job `\(jobID)` started (status: \(lastStatus))."
+            )
+        }
+
+        throw AIAgentError.invalidResponseFormat
+    }
+
+    private func resolveVideoFromPayload(
+        _ json: [String: Any],
+        apiKey: String?,
+        baseHost: String?,
+        isOpenRouter: Bool
+    ) async throws -> AIGeneratedVideo? {
+        // OpenRouter completed video payload: { "unsigned_urls": [ "https://openrouter.ai/api/v1/videos/{id}/content?index=0" ] }
+        if let unsignedURLs = json["unsigned_urls"] as? [String],
+           let firstStr = unsignedURLs.first,
+           let contentURL = URL(string: firstStr) {
+            return try await downloadVideo(
+                from: contentURL,
+                apiKey: apiKey,
+                attachAuth: true,
+                isOpenRouter: isOpenRouter
+            )
+        }
+
         // Check `data[0]` or top-level for b64_json or url / video_url
         let primaryObject: [String: Any] = (json["data"] as? [[String: Any]])?.first ?? json
 
@@ -346,21 +461,58 @@ public final class AIAgentClient: Sendable {
 
         if let urlStr = (primaryObject["url"] as? String) ?? (primaryObject["video_url"] as? String),
            let remote = URL(string: urlStr) {
+            let sameHost = (baseHost != nil && remote.host?.lowercased() == baseHost)
+            if let downloaded = try? await downloadVideo(
+                from: remote,
+                apiKey: apiKey,
+                attachAuth: sameHost,
+                isOpenRouter: isOpenRouter && sameHost
+            ) {
+                return downloaded
+            }
             let ext = remote.pathExtension.isEmpty ? "mp4" : remote.pathExtension.lowercased()
             return AIGeneratedVideo(data: nil, remoteURL: remote, fileExtension: ext, statusMessage: nil)
         }
 
-        if let jobID = json["id"] as? String {
-            let status = (json["status"] as? String) ?? "queued"
-            return AIGeneratedVideo(
-                data: nil,
-                remoteURL: nil,
-                fileExtension: "mp4",
-                statusMessage: "Video generation job `\(jobID)` started (status: \(status))."
-            )
+        return nil
+    }
+
+    private func downloadVideo(
+        from url: URL,
+        apiKey: String?,
+        attachAuth: Bool,
+        isOpenRouter: Bool
+    ) async throws -> AIGeneratedVideo {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 180
+        if attachAuth, let apiKey, !apiKey.isEmpty {
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        if isOpenRouter {
+            req.setValue("https://biseo.local", forHTTPHeaderField: "HTTP-Referer")
+            req.setValue("Biseo", forHTTPHeaderField: "X-Title")
         }
 
-        throw AIAgentError.invalidResponseFormat
+        let (videoData, resp) = try await transport.send(req)
+        guard (200...299).contains(resp.statusCode), !videoData.isEmpty else {
+            let message = Self.extractErrorMessage(from: videoData) ?? "Failed to download generated video."
+            throw AIAgentError.httpError(statusCode: resp.statusCode, message: message)
+        }
+
+        let contentType = (resp.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        let ext: String
+        if contentType.contains("webm") {
+            ext = "webm"
+        } else if contentType.contains("quicktime") {
+            ext = "mov"
+        } else if contentType.contains("mp4") {
+            ext = "mp4"
+        } else {
+            let pathExt = url.pathExtension.lowercased()
+            ext = (pathExt.isEmpty || pathExt == "content") ? "mp4" : pathExt
+        }
+        return AIGeneratedVideo(data: videoData, remoteURL: nil, fileExtension: ext, statusMessage: nil)
     }
 
     /// Sends a tiny test prompt to confirm the endpoint, API key, and model work.

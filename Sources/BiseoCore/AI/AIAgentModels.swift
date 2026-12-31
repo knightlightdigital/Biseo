@@ -441,6 +441,20 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         }
         return trimmed
     }
+
+    /// Returns `true` when the provider has a non-empty endpoint, model, and required API key configured.
+    public func isConfigured(using keyStorage: any APIKeyStorage) -> Bool {
+        guard !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        if !preset.requiresAPIKey {
+            return true
+        }
+        let account = AIAgentSettingsStore.keychainAccount(for: preset)
+        guard let key = try? keyStorage.loadAPIKey(for: account) else { return false }
+        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 /// Abstraction for secure API key storage (macOS Keychain in production, in-memory in tests).

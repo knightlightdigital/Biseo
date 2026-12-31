@@ -2,6 +2,8 @@
 
 # Biseo
 
+*비서 | Pronounced "bee-suh" | The Korean word for Assistant**
+
 A native macOS desktop assistant built with Swift, SwiftUI, and AppKit on top of plain, portable Markdown files.
 
 ## Core Features

@@ -66,6 +66,14 @@ public enum AIProviderPreset: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
+    public var defaultImageModel: String {
+        switch self {
+        case .openRouter: return "openai/gpt-image-1"
+        case .openAI, .anthropic, .googleGemini, .ollama, .custom:
+            return AIAgentConfiguration.defaultImageModel
+        }
+    }
+
     public var suggestedModels: [String] {
         switch self {
         case .openRouter:
@@ -167,7 +175,7 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         wireFormat: AIWireFormat? = nil,
         systemPrompt: String = AIAgentConfiguration.defaultSystemPrompt,
         imageEndpointURL: String = "",
-        imageModel: String = AIAgentConfiguration.defaultImageModel,
+        imageModel: String? = nil,
         videoEndpointURL: String = "",
         videoModel: String = AIAgentConfiguration.defaultVideoModel
     ) {
@@ -177,7 +185,7 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         self.wireFormat = wireFormat ?? preset.wireFormat
         self.systemPrompt = systemPrompt
         self.imageEndpointURL = imageEndpointURL
-        self.imageModel = imageModel
+        self.imageModel = imageModel ?? preset.defaultImageModel
         self.videoEndpointURL = videoEndpointURL
         self.videoModel = videoModel
     }
@@ -203,30 +211,50 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         self.wireFormat = try container.decodeIfPresent(AIWireFormat.self, forKey: .wireFormat) ?? preset.wireFormat
         self.systemPrompt = try container.decodeIfPresent(String.self, forKey: .systemPrompt) ?? Self.defaultSystemPrompt
         self.imageEndpointURL = try container.decodeIfPresent(String.self, forKey: .imageEndpointURL) ?? ""
-        self.imageModel = try container.decodeIfPresent(String.self, forKey: .imageModel) ?? Self.defaultImageModel
+        self.imageModel = try container.decodeIfPresent(String.self, forKey: .imageModel) ?? preset.defaultImageModel
         self.videoEndpointURL = try container.decodeIfPresent(String.self, forKey: .videoEndpointURL) ?? ""
         self.videoModel = try container.decodeIfPresent(String.self, forKey: .videoModel) ?? Self.defaultVideoModel
     }
 
     public mutating func applyPreset(_ newPreset: AIProviderPreset) {
+        let previousDefaultImageModel = self.preset.defaultImageModel
         self.preset = newPreset
         self.endpointURL = newPreset.defaultEndpointURL
         self.model = newPreset.defaultModel
         self.wireFormat = newPreset.wireFormat
+        let trimmedImageModel = self.imageModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedImageModel.isEmpty || trimmedImageModel == previousDefaultImageModel || trimmedImageModel == Self.defaultImageModel {
+            self.imageModel = newPreset.defaultImageModel
+        }
     }
 
     /// Resolves the image generation endpoint, using the explicit override if set,
-    /// deriving from an OpenAI-compatible chat endpoint if applicable, or falling back to OpenAI Images API.
+    /// deriving from an OpenAI-compatible chat endpoint (including OpenRouter) if applicable,
+    /// or falling back to OpenAI Images API.
     public var resolvedImageEndpointURL: String {
         let custom = imageEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty {
             return custom
         }
         let base = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if (preset == .openAI || preset == .custom), base.hasSuffix("/chat/completions") {
+        if (preset == .openRouter || preset == .openAI || preset == .custom), base.hasSuffix("/chat/completions") {
             return String(base.dropLast("/chat/completions".count)) + "/images/generations"
         }
         return Self.fallbackImageEndpointURL
+    }
+
+    /// Resolves the effective image model ID, qualifying bare OpenAI defaults with `openai/`
+    /// when targeting OpenRouter so existing configurations work seamlessly.
+    public var resolvedImageModel: String {
+        let trimmed = imageModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isOpenRouterEndpoint = resolvedImageEndpointURL.lowercased().contains("openrouter.ai")
+        if trimmed.isEmpty {
+            return isOpenRouterEndpoint ? AIProviderPreset.openRouter.defaultImageModel : Self.defaultImageModel
+        }
+        if isOpenRouterEndpoint && !trimmed.contains("/") && (trimmed == Self.defaultImageModel || trimmed.hasPrefix("dall-e-")) {
+            return "openai/\(trimmed)"
+        }
+        return trimmed
     }
 
     /// Resolves the video generation endpoint, using the explicit override if set,

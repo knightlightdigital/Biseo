@@ -27,11 +27,14 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             trigger: "h1",
             aliases: ["heading1"],
             title: "Heading 1",
-            subtitle: "Large section heading",
+            subtitle: "Large section heading (`# `)",
             systemImage: "textformat.size.larger",
             category: "Formatting",
             pluginID: Self.pluginID,
-            handler: { _ in .applyFormat(.heading1) }
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.heading1) : .insertMarkdown("# \(text)")
+            }
         ))
 
         registrar.registerSlashCommand(SlashCommandDefinition(
@@ -39,11 +42,14 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             trigger: "h2",
             aliases: ["heading2"],
             title: "Heading 2",
-            subtitle: "Medium section heading",
+            subtitle: "Medium section heading (`## `)",
             systemImage: "textformat.size",
             category: "Formatting",
             pluginID: Self.pluginID,
-            handler: { _ in .applyFormat(.heading2) }
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.heading2) : .insertMarkdown("## \(text)")
+            }
         ))
 
         registrar.registerSlashCommand(SlashCommandDefinition(
@@ -51,11 +57,74 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             trigger: "h3",
             aliases: ["heading3"],
             title: "Heading 3",
-            subtitle: "Small section heading",
+            subtitle: "Small section heading (`### `)",
             systemImage: "textformat.size.smaller",
             category: "Formatting",
             pluginID: Self.pluginID,
-            handler: { _ in .applyFormat(.heading3) }
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.heading3) : .insertMarkdown("### \(text)")
+            }
+        ))
+
+        registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "\(Self.pluginID).slash.bold",
+            trigger: "bold",
+            aliases: ["b", "strong"],
+            title: "Bold",
+            subtitle: "Format bold text (`**text**`)",
+            systemImage: "bold",
+            category: "Formatting",
+            pluginID: Self.pluginID,
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.bold) : .insertMarkdown("**\(text)**")
+            }
+        ))
+
+        registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "\(Self.pluginID).slash.italic",
+            trigger: "italic",
+            aliases: ["i", "em"],
+            title: "Italic",
+            subtitle: "Format italic text (`*text*`)",
+            systemImage: "italic",
+            category: "Formatting",
+            pluginID: Self.pluginID,
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.italic) : .insertMarkdown("*\(text)*")
+            }
+        ))
+
+        registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "\(Self.pluginID).slash.strikethrough",
+            trigger: "strikethrough",
+            aliases: ["strike", "s"],
+            title: "Strikethrough",
+            subtitle: "Format strikethrough text (`~~text~~`)",
+            systemImage: "strikethrough",
+            category: "Formatting",
+            pluginID: Self.pluginID,
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.strikethrough) : .insertMarkdown("~~\(text)~~")
+            }
+        ))
+
+        registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "\(Self.pluginID).slash.inlinecode",
+            trigger: "inlinecode",
+            aliases: ["icode"],
+            title: "Inline Code",
+            subtitle: "Format inline code (`` `code` ``)",
+            systemImage: "chevron.left.forwardslash.chevron.right",
+            category: "Formatting",
+            pluginID: Self.pluginID,
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.inlineCode) : .insertMarkdown("`\(text)`")
+            }
         ))
 
         registrar.registerSlashCommand(SlashCommandDefinition(
@@ -81,11 +150,14 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             trigger: "bullet",
             aliases: ["list", "ul"],
             title: "Bullet List",
-            subtitle: "Start a bulleted list item",
+            subtitle: "Start a bulleted list item (`- `)",
             systemImage: "list.bullet",
             category: "Formatting",
             pluginID: Self.pluginID,
-            handler: { _ in .applyFormat(.bulletList) }
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.bulletList) : .insertMarkdown("- \(text)")
+            }
         ))
 
         registrar.registerSlashCommand(SlashCommandDefinition(
@@ -93,11 +165,14 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             trigger: "numbered",
             aliases: ["ol"],
             title: "Numbered List",
-            subtitle: "Start a numbered list item",
+            subtitle: "Start a numbered list item (`1. `)",
             systemImage: "list.number",
             category: "Formatting",
             pluginID: Self.pluginID,
-            handler: { _ in .applyFormat(.numberedList) }
+            handler: { ctx in
+                let text = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? .applyFormat(.numberedList) : .insertMarkdown("1. \(text)")
+            }
         ))
 
         registrar.registerSlashCommand(SlashCommandDefinition(
@@ -105,7 +180,7 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             trigger: "callout",
             aliases: ["blockquote"],
             title: "Blockquote",
-            subtitle: "Insert a formatted blockquote",
+            subtitle: "Insert a formatted blockquote (`> `)",
             systemImage: "text.quote",
             category: "Formatting",
             pluginID: Self.pluginID,
@@ -125,11 +200,29 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             title: "Code Block",
             subtitle: "Insert a fenced Markdown code block",
             systemImage: "chevron.left.forwardslash.chevron.right",
-            category: "Insert",
+            category: "Formatting",
             pluginID: Self.pluginID,
             handler: { ctx in
                 let lang = ctx.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
                 return .insertMarkdown("```\(lang)\n\n```")
+            }
+        ))
+
+        registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "\(Self.pluginID).slash.table",
+            trigger: "table",
+            aliases: ["tbl"],
+            title: "Markdown Table",
+            subtitle: "Insert a 2-column Markdown table",
+            systemImage: "tablecells",
+            category: "Formatting",
+            pluginID: Self.pluginID,
+            handler: { _ in
+                .insertMarkdown("""
+                | Column 1 | Column 2 |
+                | --- | --- |
+                | Cell 1 | Cell 2 |
+                """)
             }
         ))
 
@@ -140,9 +233,21 @@ public struct CoreBiseoPlugin: BiseoPlugin {
             title: "Divider",
             subtitle: "Insert a horizontal rule (`---`)",
             systemImage: "minus",
-            category: "Insert",
+            category: "Formatting",
             pluginID: Self.pluginID,
             handler: { _ in .insertMarkdown("---") }
+        ))
+
+        registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "\(Self.pluginID).slash.photo",
+            trigger: "photo",
+            aliases: ["insert-image", "file-image"],
+            title: "Insert Local Image",
+            subtitle: "Choose an image file from disk to embed in this note",
+            systemImage: "photo.badge.plus",
+            category: "Insert",
+            pluginID: Self.pluginID,
+            handler: { _ in .applyFormat(.imagePicker) }
         ))
 
         registrar.registerSlashCommand(SlashCommandDefinition(

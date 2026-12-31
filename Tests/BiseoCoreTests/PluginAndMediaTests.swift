@@ -249,9 +249,105 @@ struct PluginAndMediaTests {
         """
         let decoded = try JSONDecoder().decode(AIAgentConfiguration.self, from: Data(legacyJSON.utf8))
         #expect(decoded.preset == .openRouter)
-        #expect(decoded.imageModel == AIAgentConfiguration.defaultImageModel)
+        #expect(decoded.imageModel == AIProviderPreset.openRouter.defaultImageModel)
         #expect(decoded.videoModel == AIAgentConfiguration.defaultVideoModel)
-        #expect(decoded.resolvedImageEndpointURL == AIAgentConfiguration.fallbackImageEndpointURL)
+        #expect(decoded.resolvedImageEndpointURL == "https://openrouter.ai/api/v1/images/generations")
         #expect(decoded.resolvedVideoEndpointURL == AIAgentConfiguration.fallbackVideoEndpointURL)
+    }
+
+    @Test("Routes OpenRouter image generation to OpenRouter endpoint with proper headers and model resolution")
+    func openRouterImageGenerationUsesOpenRouterEndpointAndHeaders() async throws {
+        let storage = TestKeyStorage()
+        try storage.saveAPIKey("sk-or-v1-main-key", for: AIAgentSettingsStore.keychainAccount(for: .openRouter))
+
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+        let pngB64 = pngBytes.base64EncodedString()
+
+        let transport = RecordingAITransport { req in
+            if req.url?.path.hasSuffix("/chat/completions") == true {
+                return (Data(#"{"choices":[{"message":{"images":[{"image_url":{"url":"data:image/png;base64,\#(pngB64)"}}]}}]}"#.utf8), 200)
+            }
+            return (Data(#"{"data":[{"b64_json":"\#(pngB64)"}]}"#.utf8), 200)
+        }
+        let client = AIAgentClient(transport: transport, keyStorage: storage)
+
+        // 1. Default OpenRouter configuration (even with legacy bare "gpt-image-1" model) routes to OpenRouter
+        let config = AIAgentConfiguration(preset: .openRouter, imageModel: "gpt-image-1")
+        let img = try await client.generateImage(prompt: "A snowy mountain", configuration: config)
+        #expect(img.data == pngBytes)
+
+        let req1 = try #require(transport.requests.last)
+        #expect(req1.url?.absoluteString == "https://openrouter.ai/api/v1/images/generations")
+        #expect(req1.value(forHTTPHeaderField: "Authorization") == "Bearer sk-or-v1-main-key")
+        #expect(req1.value(forHTTPHeaderField: "X-Title") == "Biseo")
+        #expect(req1.value(forHTTPHeaderField: "HTTP-Referer") != nil)
+        let body1 = try #require(req1.httpBody)
+        let json1 = try #require(try JSONSerialization.jsonObject(with: body1) as? [String: Any])
+        #expect(json1["model"] as? String == "openai/gpt-image-1")
+        #expect(json1["response_format"] as? String == "b64_json")
+
+        // 2. Explicit OpenRouter /chat/completions endpoint uses modalities: ["image", "text"] and decodes data URI
+        let chatImgConfig = AIAgentConfiguration(
+            preset: .openRouter,
+            imageEndpointURL: "https://openrouter.ai/api/v1/chat/completions",
+            imageModel: "google/gemini-2.5-flash-image-preview"
+        )
+        let img2 = try await client.generateImage(prompt: "A sunset", configuration: chatImgConfig)
+        #expect(img2.data == pngBytes)
+        #expect(img2.fileExtension == "png")
+
+        let req2 = try #require(transport.requests.last)
+        #expect(req2.url?.absoluteString == "https://openrouter.ai/api/v1/chat/completions")
+        let body2 = try #require(req2.httpBody)
+        let json2 = try #require(try JSONSerialization.jsonObject(with: body2) as? [String: Any])
+        #expect(json2["model"] as? String == "google/gemini-2.5-flash-image-preview")
+        #expect((json2["modalities"] as? [String]) == ["image", "text"])
+    }
+
+    @Test("CoreBiseoPlugin registers complete Markdown formatting slash commands")
+    func coreMarkdownFormattingSlashCommands() async throws {
+        let manager = BiseoPluginManager.makeDefault()
+        let registry = manager.slashCommands
+        let client = AIAgentClient(keyStorage: TestKeyStorage())
+        let config = AIAgentConfiguration(preset: .openAI)
+
+        func makeCtx(args: String = "") -> SlashCommandContext {
+            SlashCommandContext(
+                noteTitle: "Test",
+                noteBody: "",
+                noteRelativePath: "Test.md",
+                arguments: args,
+                aiConfiguration: config,
+                aiClient: client,
+                saveAttachment: { _, _, _ in "attachments/test.png" }
+            )
+        }
+
+        // Inline formatting commands
+        let boldCmd = try #require(registry.command(forTrigger: "bold"))
+        #expect(try await boldCmd.handler(makeCtx()) == .applyFormat(.bold))
+        #expect(try await boldCmd.handler(makeCtx(args: "important")) == .insertMarkdown("**important**"))
+
+        let italicCmd = try #require(registry.command(forTrigger: "italic"))
+        #expect(try await italicCmd.handler(makeCtx(args: "note")) == .insertMarkdown("*note*"))
+
+        let strikeCmd = try #require(registry.command(forTrigger: "strike"))
+        #expect(try await strikeCmd.handler(makeCtx(args: "old")) == .insertMarkdown("~~old~~"))
+
+        let inlineCodeCmd = try #require(registry.command(forTrigger: "inlinecode"))
+        #expect(try await inlineCodeCmd.handler(makeCtx(args: "let x = 1")) == .insertMarkdown("`let x = 1`"))
+
+        let h1Cmd = try #require(registry.command(forTrigger: "h1"))
+        #expect(try await h1Cmd.handler(makeCtx(args: "Overview")) == .insertMarkdown("# Overview"))
+
+        let tableCmd = try #require(registry.command(forTrigger: "table"))
+        if case .insertMarkdown(let md) = try await tableCmd.handler(makeCtx()) {
+            #expect(md.contains("| Column 1 | Column 2 |"))
+        } else {
+            Issue.record("Expected Markdown table insertion")
+        }
+
+        let photoCmd = try #require(registry.command(forTrigger: "photo"))
+        #expect(try await photoCmd.handler(makeCtx()) == .applyFormat(.imagePicker))
     }
 }

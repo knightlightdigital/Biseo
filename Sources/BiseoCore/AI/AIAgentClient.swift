@@ -154,8 +154,9 @@ public final class AIAgentClient: Sendable {
             throw AIAgentError.invalidEndpointURL(endpoint)
         }
 
-        let model = configuration.imageModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveModel = model.isEmpty ? AIAgentConfiguration.defaultImageModel : model
+        let effectiveModel = configuration.resolvedImageModel
+        let isOpenRouterEndpoint = url.host?.lowercased().contains("openrouter.ai") == true
+        let isChatCompletionsEndpoint = url.path.lowercased().hasSuffix("/chat/completions")
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -164,14 +165,30 @@ public final class AIAgentClient: Sendable {
         if let apiKey, !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
+        if isOpenRouterEndpoint {
+            request.setValue("https://biseo.local", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("Biseo", forHTTPHeaderField: "X-Title")
+        }
 
-        var payload: [String: Any] = [
-            "model": effectiveModel,
-            "prompt": trimmedPrompt,
-            "n": 1
-        ]
-        if effectiveModel.hasPrefix("dall-e-") {
-            payload["response_format"] = "b64_json"
+        let payload: [String: Any]
+        if isChatCompletionsEndpoint {
+            payload = [
+                "model": effectiveModel,
+                "messages": [
+                    ["role": "user", "content": trimmedPrompt]
+                ],
+                "modalities": ["image", "text"]
+            ]
+        } else {
+            var imgPayload: [String: Any] = [
+                "model": effectiveModel,
+                "prompt": trimmedPrompt,
+                "n": 1
+            ]
+            if effectiveModel.hasPrefix("dall-e-") || effectiveModel.hasPrefix("openai/dall-e-") || isOpenRouterEndpoint {
+                imgPayload["response_format"] = "b64_json"
+            }
+            payload = imgPayload
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
@@ -181,31 +198,92 @@ public final class AIAgentClient: Sendable {
             throw AIAgentError.httpError(statusCode: httpResponse.statusCode, message: message)
         }
 
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let items = json["data"] as? [[String: Any]],
-              let first = items.first else {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AIAgentError.invalidResponseFormat
         }
 
-        let revisedPrompt = first["revised_prompt"] as? String
+        // Standard OpenAI / OpenRouter Images API response: { "data": [ { "b64_json" | "url" } ] }
+        if let items = json["data"] as? [[String: Any]], let first = items.first {
+            let revisedPrompt = first["revised_prompt"] as? String
 
-        if let b64 = first["b64_json"] as? String, let decoded = Data(base64Encoded: b64) {
-            return AIGeneratedImage(data: decoded, fileExtension: "png", revisedPrompt: revisedPrompt)
+            if let b64 = first["b64_json"] as? String {
+                if let decodedURI = Self.decodeDataURI(b64) {
+                    return AIGeneratedImage(data: decodedURI.data, fileExtension: decodedURI.fileExtension, revisedPrompt: revisedPrompt)
+                }
+                if let decoded = Data(base64Encoded: b64) {
+                    return AIGeneratedImage(data: decoded, fileExtension: "png", revisedPrompt: revisedPrompt)
+                }
+            }
+
+            if let urlString = first["url"] as? String {
+                return try await resolveImageFromURLOrDataURI(urlString, revisedPrompt: revisedPrompt)
+            }
         }
 
-        if let urlString = first["url"] as? String, let imageURL = URL(string: urlString) {
-            var downloadReq = URLRequest(url: imageURL)
-            downloadReq.httpMethod = "GET"
-            downloadReq.timeoutInterval = 60
-            let (imageData, imgResp) = try await transport.send(downloadReq)
-            guard (200...299).contains(imgResp.statusCode), !imageData.isEmpty else {
-                throw AIAgentError.httpError(statusCode: imgResp.statusCode, message: "Failed to download generated image.")
+        // Chat Completions multimodal image response (e.g. OpenRouter /chat/completions with modalities: ["image", "text"])
+        if let choices = json["choices"] as? [[String: Any]],
+           let message = choices.first?["message"] as? [String: Any] {
+            let revisedPrompt = message["content"] as? String
+            if let images = message["images"] as? [[String: Any]], let firstImg = images.first {
+                if let imgURLObj = firstImg["image_url"] as? [String: Any],
+                   let urlString = imgURLObj["url"] as? String {
+                    return try await resolveImageFromURLOrDataURI(urlString, revisedPrompt: revisedPrompt)
+                }
+                if let urlString = firstImg["url"] as? String {
+                    return try await resolveImageFromURLOrDataURI(urlString, revisedPrompt: revisedPrompt)
+                }
             }
-            let ext = imageURL.pathExtension.isEmpty ? "png" : imageURL.pathExtension.lowercased()
-            return AIGeneratedImage(data: imageData, fileExtension: ext, revisedPrompt: revisedPrompt)
+            if let parts = message["content"] as? [[String: Any]] {
+                for part in parts {
+                    if let imgURLObj = part["image_url"] as? [String: Any],
+                       let urlString = imgURLObj["url"] as? String {
+                        return try await resolveImageFromURLOrDataURI(urlString, revisedPrompt: nil)
+                    }
+                }
+            }
         }
 
         throw AIAgentError.invalidResponseFormat
+    }
+
+    private func resolveImageFromURLOrDataURI(_ urlString: String, revisedPrompt: String?) async throws -> AIGeneratedImage {
+        if let decodedURI = Self.decodeDataURI(urlString) {
+            return AIGeneratedImage(data: decodedURI.data, fileExtension: decodedURI.fileExtension, revisedPrompt: revisedPrompt)
+        }
+        guard let imageURL = URL(string: urlString) else {
+            throw AIAgentError.invalidResponseFormat
+        }
+        var downloadReq = URLRequest(url: imageURL)
+        downloadReq.httpMethod = "GET"
+        downloadReq.timeoutInterval = 60
+        let (imageData, imgResp) = try await transport.send(downloadReq)
+        guard (200...299).contains(imgResp.statusCode), !imageData.isEmpty else {
+            throw AIAgentError.httpError(statusCode: imgResp.statusCode, message: "Failed to download generated image.")
+        }
+        let ext = imageURL.pathExtension.isEmpty ? "png" : imageURL.pathExtension.lowercased()
+        return AIGeneratedImage(data: imageData, fileExtension: ext, revisedPrompt: revisedPrompt)
+    }
+
+    private static func decodeDataURI(_ raw: String) -> (data: Data, fileExtension: String)? {
+        guard raw.hasPrefix("data:image/"), let commaIdx = raw.firstIndex(of: ",") else {
+            return nil
+        }
+        let header = String(raw[..<commaIdx]).lowercased()
+        let b64Part = String(raw[raw.index(after: commaIdx)...])
+        guard let decoded = Data(base64Encoded: b64Part, options: .ignoreUnknownCharacters), !decoded.isEmpty else {
+            return nil
+        }
+        let ext: String
+        if header.contains("image/jpeg") || header.contains("image/jpg") {
+            ext = "jpg"
+        } else if header.contains("image/webp") {
+            ext = "webp"
+        } else if header.contains("image/gif") {
+            ext = "gif"
+        } else {
+            ext = "png"
+        }
+        return (decoded, ext)
     }
 
     /// Generates a video using the optional Video API key if configured, otherwise falling back

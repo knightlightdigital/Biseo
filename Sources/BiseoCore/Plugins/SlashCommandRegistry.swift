@@ -5,6 +5,9 @@ public enum SlashFormatAction: String, Equatable, Sendable {
     case heading1
     case heading2
     case heading3
+    case bold
+    case italic
+    case strikethrough
     case bulletList
     case numberedList
     case checklist

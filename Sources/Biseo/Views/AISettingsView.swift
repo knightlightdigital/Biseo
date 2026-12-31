@@ -252,13 +252,18 @@ struct AISettingsView: View {
                         .foregroundStyle(hasStoredImageKey ? .green : .secondary)
                 }
 
-                TextField("Image Model (e.g. gpt-image-1, dall-e-3)", text: Binding(
-                    get: { appState.aiConfiguration.imageModel },
-                    set: {
-                        appState.aiConfiguration.imageModel = $0
-                        appState.saveAIConfiguration()
-                    }
-                ))
+                TextField(
+                    appState.aiConfiguration.preset == .openRouter
+                        ? "Image Model (e.g. openai/gpt-image-1, black-forest-labs/flux.2-pro)"
+                        : "Image Model (e.g. gpt-image-1, dall-e-3)",
+                    text: Binding(
+                        get: { appState.aiConfiguration.imageModel },
+                        set: {
+                            appState.aiConfiguration.imageModel = $0
+                            appState.saveAIConfiguration()
+                        }
+                    )
+                )
                 .textFieldStyle(.roundedBorder)
 
                 TextField("Image Endpoint URL (optional, defaults to \(appState.aiConfiguration.resolvedImageEndpointURL))", text: Binding(

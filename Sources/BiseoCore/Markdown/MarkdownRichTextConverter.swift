@@ -1,0 +1,544 @@
+import AppKit
+import Foundation
+
+/// Custom NSAttributedString keys used by Easy Mode to preserve Markdown semantics losslessly.
+public extension NSAttributedString.Key {
+    static let biseoWikiLinkTarget = NSAttributedString.Key("biseo.wikiLinkTarget")
+    static let biseoImageRelativePath = NSAttributedString.Key("biseo.imageRelativePath")
+    static let biseoImageAltText = NSAttributedString.Key("biseo.imageAltText")
+    static let biseoBlockType = NSAttributedString.Key("biseo.blockType")
+    static let biseoCodeInline = NSAttributedString.Key("biseo.codeInline")
+}
+
+public enum BiseoBlockType: String, Sendable {
+    case paragraph
+    case heading1
+    case heading2
+    case heading3
+    case blockquote
+    case bulletList
+    case numberedList
+    case taskOpen
+    case taskCompleted
+    case codeBlock
+}
+
+/// Bidirectional converter between plain Markdown and styled `NSAttributedString` for Easy Mode,
+/// plus a lightweight syntax highlighter for Pro Mode.
+@MainActor
+public enum MarkdownRichTextConverter {
+    public static let bodyFont = NSFont.systemFont(ofSize: 15, weight: .regular)
+    public static let boldFont = NSFont.systemFont(ofSize: 15, weight: .bold)
+    public static let italicFont = NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)
+    public static let h1Font = NSFont.systemFont(ofSize: 26, weight: .bold)
+    public static let h2Font = NSFont.systemFont(ofSize: 21, weight: .bold)
+    public static let h3Font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+    public static let monoFont = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
+
+    private static let imageLineRegex = try! NSRegularExpression(pattern: #"^!\[([^\]]*)\]\(([^)]+)\)\s*$"#)
+
+    // MARK: - Markdown -> NSAttributedString (Easy Mode)
+
+    public static func attributedString(
+        from markdown: String,
+        vaultRootURL: URL?,
+        theme: BiseoTheme = .defaultHanji
+    ) -> NSAttributedString {
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        let result = NSMutableAttributedString()
+        var inCodeFence = false
+
+        for (index, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.hasPrefix("```") {
+                inCodeFence.toggle()
+                continue
+            }
+
+            if index > 0 && result.length > 0 {
+                result.append(NSAttributedString(string: "\n", attributes: defaultParagraphAttributes(theme: theme)))
+            }
+
+            if inCodeFence {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: monoFont,
+                    .foregroundColor: theme.codeText.nsColor,
+                    .backgroundColor: theme.codeBackground.nsColor,
+                    .biseoBlockType: BiseoBlockType.codeBlock.rawValue
+                ]
+                result.append(NSAttributedString(string: line, attributes: attrs))
+                continue
+            }
+
+            // Embedded image line: ![alt](attachments/foo.png)
+            let nsLine = line as NSString
+            if let imgMatch = imageLineRegex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
+                let alt = nsLine.substring(with: imgMatch.range(at: 1))
+                let path = nsLine.substring(with: imgMatch.range(at: 2))
+                result.append(makeImageAttachmentString(alt: alt, relativePath: path, vaultRootURL: vaultRootURL))
+                continue
+            }
+
+            // Headings
+            if line.hasPrefix("### ") {
+                let content = String(line.dropFirst(4))
+                result.append(renderInline(content, baseFont: h3Font, blockType: .heading3, theme: theme))
+            } else if line.hasPrefix("## ") {
+                let content = String(line.dropFirst(3))
+                result.append(renderInline(content, baseFont: h2Font, blockType: .heading2, theme: theme))
+            } else if line.hasPrefix("# ") {
+                let content = String(line.dropFirst(2))
+                result.append(renderInline(content, baseFont: h1Font, blockType: .heading1, theme: theme))
+            } else if line.hasPrefix("> ") {
+                let content = String(line.dropFirst(2))
+                let quote = renderInline(content, baseFont: italicFont, blockType: .blockquote, color: theme.textSecondary.nsColor, theme: theme)
+                result.append(quote)
+            } else if let range = line.range(of: #"^\s*[-*+]\s+\[ \]\s+"#, options: .regularExpression) {
+                let content = String(line[range.upperBound...])
+                let rendered = renderInline("☐ " + content, baseFont: bodyFont, blockType: .taskOpen, theme: theme)
+                result.append(rendered)
+            } else if let range = line.range(of: #"^\s*[-*+]\s+\[[xX]\]\s+"#, options: .regularExpression) {
+                let content = String(line[range.upperBound...])
+                let rendered = renderInline("☑ " + content, baseFont: bodyFont, blockType: .taskCompleted, color: theme.textMuted.nsColor, theme: theme)
+                result.append(rendered)
+            } else if let range = line.range(of: #"^\s*[-*+]\s+"#, options: .regularExpression) {
+                let content = String(line[range.upperBound...])
+                let rendered = renderInline("• " + content, baseFont: bodyFont, blockType: .bulletList, theme: theme)
+                result.append(rendered)
+            } else if let range = line.range(of: #"^\s*\d+\.\s+"#, options: .regularExpression) {
+                let prefix = String(line[range])
+                let content = String(line[range.upperBound...])
+                let rendered = renderInline(prefix + content, baseFont: bodyFont, blockType: .numberedList, theme: theme)
+                result.append(rendered)
+            } else {
+                result.append(renderInline(line, baseFont: bodyFont, blockType: .paragraph, theme: theme))
+            }
+        }
+
+        return result
+    }
+
+    public static func makeImageAttachmentString(alt: String, relativePath: String, vaultRootURL: URL?) -> NSAttributedString {
+        let attachment = NSTextAttachment()
+        var loadedImage: NSImage?
+
+        if let vaultRootURL {
+            let fileURL = vaultRootURL.appendingPathComponent(relativePath)
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                loadedImage = NSImage(contentsOf: fileURL)
+            }
+        }
+
+        if let image = loadedImage {
+            let maxWidth: CGFloat = 560
+            let size = image.size
+            if size.width > maxWidth && size.width > 0 {
+                let scale = maxWidth / size.width
+                let scaledSize = NSSize(width: maxWidth, height: size.height * scale)
+                image.size = scaledSize
+                attachment.bounds = NSRect(origin: .zero, size: scaledSize)
+            } else if size.width > 0 && size.height > 0 {
+                attachment.bounds = NSRect(origin: .zero, size: size)
+            }
+            attachment.image = image
+        } else {
+            let placeholder = NSImage(systemSymbolName: "photo", accessibilityDescription: alt) ?? NSImage(size: NSSize(width: 48, height: 48))
+            attachment.image = placeholder
+        }
+
+        let attrString = NSMutableAttributedString(attachment: attachment)
+        attrString.addAttributes([
+            .biseoImageRelativePath: relativePath,
+            .biseoImageAltText: alt,
+            .biseoBlockType: BiseoBlockType.paragraph.rawValue
+        ], range: NSRange(location: 0, length: attrString.length))
+        return attrString
+    }
+
+    private static func defaultParagraphAttributes(theme: BiseoTheme = .defaultHanji) -> [NSAttributedString.Key: Any] {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+        style.paragraphSpacing = 4
+        return [
+            .font: bodyFont,
+            .foregroundColor: theme.text.nsColor,
+            .paragraphStyle: style,
+            .biseoBlockType: BiseoBlockType.paragraph.rawValue
+        ]
+    }
+
+    private static func renderInline(
+        _ text: String,
+        baseFont: NSFont,
+        blockType: BiseoBlockType,
+        color: NSColor? = nil,
+        theme: BiseoTheme = .defaultHanji
+    ) -> NSAttributedString {
+        let resolvedColor = color ?? theme.text.nsColor
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+        style.paragraphSpacing = blockType == .heading1 || blockType == .heading2 ? 8 : 4
+        if blockType == .blockquote {
+            style.headIndent = 16
+            style.firstLineHeadIndent = 16
+        } else if blockType == .bulletList || blockType == .numberedList || blockType == .taskOpen || blockType == .taskCompleted {
+            style.headIndent = 18
+            style.firstLineHeadIndent = 4
+        }
+
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: resolvedColor,
+            .paragraphStyle: style,
+            .biseoBlockType: blockType.rawValue
+        ]
+
+        let output = NSMutableAttributedString()
+        var idx = text.startIndex
+
+        while idx < text.endIndex {
+            // WikiLink [[Target]] or [[Target|Alias]]
+            if text[idx...].hasPrefix("[[") {
+                if let closeRange = text.range(of: "]]", range: text.index(idx, offsetBy: 2)..<text.endIndex) {
+                    let inner = String(text[text.index(idx, offsetBy: 2)..<closeRange.lowerBound])
+                    let parts = inner.components(separatedBy: "|")
+                    let target = parts[0].trimmingCharacters(in: .whitespaces)
+                    let label = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : target
+                    var attrs = baseAttrs
+                    attrs[.foregroundColor] = theme.link.nsColor
+                    attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                    attrs[.biseoWikiLinkTarget] = target
+                    if let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                       let url = URL(string: "biseo-note://\(encoded)") {
+                        attrs[.link] = url
+                    }
+                    output.append(NSAttributedString(string: label, attributes: attrs))
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // Bold **text**
+            if text[idx...].hasPrefix("**") {
+                let searchStart = text.index(idx, offsetBy: 2)
+                if let closeRange = text.range(of: "**", range: searchStart..<text.endIndex) {
+                    let inner = String(text[searchStart..<closeRange.lowerBound])
+                    var attrs = baseAttrs
+                    attrs[.font] = NSFontManager.shared.convert(baseFont, toHaveTrait: .boldFontMask)
+                    output.append(NSAttributedString(string: inner, attributes: attrs))
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // Strikethrough ~~text~~
+            if text[idx...].hasPrefix("~~") {
+                let searchStart = text.index(idx, offsetBy: 2)
+                if let closeRange = text.range(of: "~~", range: searchStart..<text.endIndex) {
+                    let inner = String(text[searchStart..<closeRange.lowerBound])
+                    var attrs = baseAttrs
+                    attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    output.append(NSAttributedString(string: inner, attributes: attrs))
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // Inline code `text`
+            if text[idx] == "`" {
+                let searchStart = text.index(after: idx)
+                if let closeRange = text.range(of: "`", range: searchStart..<text.endIndex) {
+                    let inner = String(text[searchStart..<closeRange.lowerBound])
+                    var attrs = baseAttrs
+                    attrs[.font] = monoFont
+                    attrs[.foregroundColor] = theme.codeText.nsColor
+                    attrs[.backgroundColor] = theme.codeBackground.nsColor
+                    attrs[.biseoCodeInline] = true
+                    output.append(NSAttributedString(string: inner, attributes: attrs))
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // Italic *text*
+            if text[idx] == "*" {
+                let searchStart = text.index(after: idx)
+                if searchStart < text.endIndex, text[searchStart] != " ",
+                   let closeRange = text.range(of: "*", range: searchStart..<text.endIndex) {
+                    let inner = String(text[searchStart..<closeRange.lowerBound])
+                    var attrs = baseAttrs
+                    attrs[.font] = NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
+                    output.append(NSAttributedString(string: inner, attributes: attrs))
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // Plain character
+            let next = text.index(after: idx)
+            output.append(NSAttributedString(string: String(text[idx]), attributes: baseAttrs))
+            idx = next
+        }
+
+        return output
+    }
+
+    // MARK: - NSAttributedString -> Markdown (Easy Mode Save)
+
+    public static func markdown(from attributed: NSAttributedString) -> String {
+        let fullText = attributed.string as NSString
+        if fullText.length == 0 { return "" }
+
+        var lines: [String] = []
+        var location = 0
+        var inCodeBlock = false
+
+        while location <= fullText.length {
+            let lineRange = fullText.lineRange(for: NSRange(location: location, length: 0))
+            var contentRange = lineRange
+            if contentRange.length > 0 {
+                let lastChar = fullText.character(at: contentRange.location + contentRange.length - 1)
+                if lastChar == 10 || lastChar == 13 {
+                    contentRange.length -= 1
+                }
+            }
+
+            let lineAttributed = attributed.attributedSubstring(from: contentRange)
+            let (mdLine, isCode) = serializeLine(lineAttributed)
+
+            if isCode && !inCodeBlock {
+                lines.append("```")
+                inCodeBlock = true
+            } else if !isCode && inCodeBlock {
+                lines.append("```")
+                inCodeBlock = false
+            }
+
+            lines.append(mdLine)
+
+            let nextLocation = lineRange.location + lineRange.length
+            if nextLocation == location || nextLocation >= fullText.length {
+                if nextLocation == fullText.length && lineRange.length > 0 {
+                    let trailing = fullText.character(at: fullText.length - 1)
+                    if trailing == 10 {
+                        lines.append("")
+                    }
+                }
+                break
+            }
+            location = nextLocation
+        }
+
+        if inCodeBlock {
+            lines.append("```")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    private static func serializeLine(_ line: NSAttributedString) -> (String, Bool) {
+        if line.length == 0 {
+            return ("", false)
+        }
+
+        // Check if this line is an embedded image attachment
+        if let imagePath = line.attribute(.biseoImageRelativePath, at: 0, effectiveRange: nil) as? String {
+            let alt = (line.attribute(.biseoImageAltText, at: 0, effectiveRange: nil) as? String) ?? "image"
+            return ("![\(alt)](\(imagePath))", false)
+        }
+
+        // Determine block type from explicit attribute or font size
+        let blockRaw = line.attribute(.biseoBlockType, at: 0, effectiveRange: nil) as? String
+        var blockType = blockRaw.flatMap(BiseoBlockType.init(rawValue:)) ?? .paragraph
+
+        if blockType == .paragraph, let font = line.attribute(.font, at: 0, effectiveRange: nil) as? NSFont {
+            if font.pointSize >= 24 {
+                blockType = .heading1
+            } else if font.pointSize >= 19 {
+                blockType = .heading2
+            } else if font.pointSize >= 16.5 {
+                blockType = .heading3
+            }
+        }
+
+        if blockType == .codeBlock {
+            return (line.string, true)
+        }
+
+        var inlineResult = serializeInlineRuns(line, isHeading: blockType == .heading1 || blockType == .heading2 || blockType == .heading3)
+
+        switch blockType {
+        case .heading1:
+            return ("# " + inlineResult, false)
+        case .heading2:
+            return ("## " + inlineResult, false)
+        case .heading3:
+            return ("### " + inlineResult, false)
+        case .blockquote:
+            return ("> " + inlineResult, false)
+        case .taskOpen:
+            if inlineResult.hasPrefix("☐ ") {
+                inlineResult = String(inlineResult.dropFirst(2))
+            }
+            return ("- [ ] " + inlineResult, false)
+        case .taskCompleted:
+            if inlineResult.hasPrefix("☑ ") {
+                inlineResult = String(inlineResult.dropFirst(2))
+            }
+            return ("- [x] " + inlineResult, false)
+        case .bulletList:
+            if inlineResult.hasPrefix("• ") {
+                inlineResult = String(inlineResult.dropFirst(2))
+            }
+            return ("- " + inlineResult, false)
+        case .numberedList:
+            return (inlineResult, false)
+        case .paragraph, .codeBlock:
+            // Also convert user-typed visual checkboxes back to Markdown tasks
+            if inlineResult.hasPrefix("☐ ") {
+                return ("- [ ] " + String(inlineResult.dropFirst(2)), false)
+            }
+            if inlineResult.hasPrefix("☑ ") {
+                return ("- [x] " + String(inlineResult.dropFirst(2)), false)
+            }
+            if inlineResult.hasPrefix("• ") {
+                return ("- " + String(inlineResult.dropFirst(2)), false)
+            }
+            return (inlineResult, false)
+        }
+    }
+
+    private static func serializeInlineRuns(_ line: NSAttributedString, isHeading: Bool) -> String {
+        var output = ""
+        let fullRange = NSRange(location: 0, length: line.length)
+
+        line.enumerateAttributes(in: fullRange, options: []) { attrs, range, _ in
+            let text = (line.string as NSString).substring(with: range)
+            if text.isEmpty { return }
+
+            if let imagePath = attrs[.biseoImageRelativePath] as? String {
+                let alt = (attrs[.biseoImageAltText] as? String) ?? "image"
+                output += "![\(alt)](\(imagePath))"
+                return
+            }
+
+            if let target = attrs[.biseoWikiLinkTarget] as? String {
+                if text == target {
+                    output += "[[\(target)]]"
+                } else {
+                    output += "[[\(target)|\(text)]]"
+                }
+                return
+            }
+
+            if (attrs[.biseoCodeInline] as? Bool) == true {
+                output += "`\(text)`"
+                return
+            }
+
+            var formatted = text
+            let font = attrs[.font] as? NSFont
+            let traits = font.map { NSFontManager.shared.traits(of: $0) } ?? []
+            let isBold = !isHeading && traits.contains(.boldFontMask)
+            let isItalic = traits.contains(.italicFontMask)
+            let isStrike = (attrs[.strikethroughStyle] as? Int ?? 0) != 0
+
+            if isBold { formatted = "**\(formatted)**" }
+            if isItalic { formatted = "*\(formatted)*" }
+            if isStrike { formatted = "~~\(formatted)~~" }
+            output += formatted
+        }
+        return output
+    }
+
+    // MARK: - Pro Mode Syntax Highlighting
+
+    private static let proHeadingRegex = try! NSRegularExpression(pattern: #"^(#{1,6})\s+(.*)$"#, options: [.anchorsMatchLines])
+    private static let proBoldRegex = try! NSRegularExpression(pattern: #"\*\*([^*]+)\*\*"#)
+    private static let proCodeRegex = try! NSRegularExpression(pattern: #"`([^`]+)`"#)
+    private static let proWikiLinkRegex = try! NSRegularExpression(pattern: #"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]"#)
+    private static let proTagRegex = try! NSRegularExpression(pattern: #"(?:^|[\s(])(#[A-Za-z][A-Za-z0-9_/-]*)"#, options: [.anchorsMatchLines])
+    private static let proTaskRegex = try! NSRegularExpression(pattern: #"^(\s*[-*+]\s+\[[ xX]\])"#, options: [.anchorsMatchLines])
+    private static let proImageRegex = try! NSRegularExpression(pattern: #"!\[[^\]]*\]\([^)]+\)"#)
+
+    public static func applyProSyntaxHighlighting(to storage: NSTextStorage, theme: BiseoTheme = .defaultHanji) {
+        let fullText = storage.string
+        let fullRange = NSRange(location: 0, length: (fullText as NSString).length)
+        guard fullRange.length > 0 else { return }
+
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+
+        storage.beginEditing()
+        storage.setAttributes([
+            .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .regular),
+            .foregroundColor: theme.text.nsColor,
+            .paragraphStyle: style
+        ], range: fullRange)
+
+        // Headings
+        for match in proHeadingRegex.matches(in: fullText, range: fullRange) {
+            let hashCount = match.range(at: 1).length
+            let size: CGFloat = hashCount == 1 ? 22 : (hashCount == 2 ? 18 : 16)
+            storage.addAttributes([
+                .font: NSFont.monospacedSystemFont(ofSize: size, weight: .bold),
+                .foregroundColor: theme.text.nsColor
+            ], range: match.range)
+            storage.addAttribute(.foregroundColor, value: theme.textMuted.nsColor, range: match.range(at: 1))
+        }
+
+        // Bold
+        for match in proBoldRegex.matches(in: fullText, range: fullRange) {
+            storage.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 14, weight: .bold), range: match.range)
+        }
+
+        // Inline code
+        for match in proCodeRegex.matches(in: fullText, range: fullRange) {
+            storage.addAttributes([
+                .backgroundColor: theme.codeBackground.nsColor,
+                .foregroundColor: theme.codeText.nsColor
+            ], range: match.range)
+        }
+
+        // Wiki-links (clickable!)
+        for match in proWikiLinkRegex.matches(in: fullText, range: fullRange) {
+            let target = (fullText as NSString).substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            var attrs: [NSAttributedString.Key: Any] = [
+                .foregroundColor: theme.link.nsColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .biseoWikiLinkTarget: target
+            ]
+            if let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+               let url = URL(string: "biseo-note://\(encoded)") {
+                attrs[.link] = url
+            }
+            storage.addAttributes(attrs, range: match.range)
+        }
+
+        // Tags
+        for match in proTagRegex.matches(in: fullText, range: fullRange) {
+            storage.addAttributes([
+                .foregroundColor: theme.tagText.nsColor,
+                .backgroundColor: theme.tagBackground.nsColor,
+                .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .medium)
+            ], range: match.range(at: 1))
+        }
+
+        // Tasks
+        for match in proTaskRegex.matches(in: fullText, range: fullRange) {
+            storage.addAttributes([
+                .foregroundColor: theme.taskAccent.nsColor,
+                .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .semibold)
+            ], range: match.range(at: 1))
+        }
+
+        // Images
+        for match in proImageRegex.matches(in: fullText, range: fullRange) {
+            storage.addAttribute(.foregroundColor, value: theme.accentSoft.nsColor, range: match.range)
+        }
+
+        storage.endEditing()
+    }
+}

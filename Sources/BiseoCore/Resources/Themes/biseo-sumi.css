@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Biseo Sumi (Dark)
+ * @theme-id: biseo-sumi
+ * @theme-author: Biseo
+ * @theme-appearance: dark
+ * @theme-description: Deep sumi charcoal dark mode with warm brass (#C9AC86) accents matching the Biseo icon.
+ */
+
+:root {
+  --biseo-bg: #1E1D1B;
+  --biseo-bg-secondary: #262421;
+  --biseo-surface: #2D2B27;
+  --biseo-border: #3E3B35;
+
+  --biseo-text: #F0ECE4;
+  --biseo-text-secondary: #C6BFB4;
+  --biseo-text-muted: #8E877D;
+
+  --biseo-accent: #C9AC86;
+  --biseo-accent-soft: #A6865B;
+  --biseo-accent-contrast: #1E1D1B;
+
+  --biseo-tag-bg: #363026;
+  --biseo-tag-text: #D9C19E;
+
+  --biseo-link: #D4B994;
+  --biseo-code-bg: #2A2824;
+  --biseo-code-text: #E5DAC8;
+  --biseo-task-accent: #C9AC86;
+  --biseo-success: #79A87E;
+  --biseo-warning: #D8A354;
+  --biseo-danger: #D47068;
+}

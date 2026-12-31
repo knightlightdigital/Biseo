@@ -1,0 +1,721 @@
+import AppKit
+import Foundation
+import Observation
+
+/// Central reactive state store for the Biseo vault.
+/// Manages Markdown notes, wiki-link creation/navigation, cross-document task discovery,
+/// Markdown folder import, automatic image embedding, and in-built tagged file storage.
+@MainActor
+@Observable
+public final class VaultStore {
+    public private(set) var fileSystem: VaultFileSystem
+    public private(set) var attachmentManager: AttachmentManager
+    public private(set) var importer: MarkdownImporter
+
+    public var metadata: VaultMetadata
+    public private(set) var notes: [NoteDocument] = []
+    public private(set) var noteFolders: [String] = []
+    public private(set) var storedFiles: [StoredFile] = []
+    public private(set) var fileFolders: [String] = []
+    public var lastErrorMessage: String?
+
+    public var vaultRootURL: URL {
+        fileSystem.rootURL
+    }
+
+    public init(vaultURL: URL? = nil, seedSampleContentIfEmpty: Bool = true) {
+        let resolvedURL = vaultURL ?? Self.defaultVaultURL()
+        let fs = LocalVaultFileSystem(rootURL: resolvedURL)
+        let attachments = AttachmentManager(fileSystem: fs)
+        self.fileSystem = fs
+        self.attachmentManager = attachments
+        self.importer = MarkdownImporter(fileSystem: fs, attachmentManager: attachments)
+        self.metadata = VaultMetadata()
+
+        initializeVault(seedSampleContentIfEmpty: seedSampleContentIfEmpty)
+    }
+
+    public static func defaultVaultURL() -> URL {
+        if let savedPath = UserDefaults.standard.string(forKey: "biseo.vaultPath"),
+           !savedPath.isEmpty {
+            return URL(fileURLWithPath: savedPath)
+        }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents")
+        return docs.appendingPathComponent("Biseo", isDirectory: true)
+    }
+
+    public func switchVault(to newURL: URL) {
+        UserDefaults.standard.set(newURL.path, forKey: "biseo.vaultPath")
+        let fs = LocalVaultFileSystem(rootURL: newURL)
+        self.fileSystem = fs
+        self.attachmentManager = AttachmentManager(fileSystem: fs)
+        self.importer = MarkdownImporter(fileSystem: fs, attachmentManager: self.attachmentManager)
+        self.metadata = VaultMetadata()
+        initializeVault(seedSampleContentIfEmpty: true)
+    }
+
+    private func initializeVault(seedSampleContentIfEmpty: Bool) {
+        do {
+            try fileSystem.ensureDirectoryExists(relativePath: "")
+            try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.metadataDirectory)
+            try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.attachmentsDirectory)
+            try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.filesDirectory)
+            loadMetadata()
+            refreshAll()
+
+            if seedSampleContentIfEmpty && notes.isEmpty {
+                seedStarterNotes()
+                refreshAll()
+            }
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Reload / Indexing
+
+    public func refreshAll() {
+        reloadNotes()
+        reloadStoredFiles()
+    }
+
+    private func reloadNotes() {
+        do {
+            let entries = try fileSystem.listFilesRecursively(under: "")
+            var loaded: [NoteDocument] = []
+
+            for entry in entries {
+                let topComponent = entry.relativePath.components(separatedBy: "/").first ?? ""
+                if VaultPaths.reservedTopLevelDirectories.contains(topComponent) {
+                    continue
+                }
+                let ext = (entry.relativePath as NSString).pathExtension.lowercased()
+                guard ext == "md" || ext == "markdown" else { continue }
+
+                guard let raw = try? fileSystem.readString(relativePath: entry.relativePath) else {
+                    continue
+                }
+
+                let fileNameNoExt = ((entry.relativePath as NSString).lastPathComponent as NSString).deletingPathExtension
+                let folder = (entry.relativePath as NSString).deletingLastPathComponent
+                let parsed = MarkdownParser.parse(
+                    rawContent: raw,
+                    relativePath: entry.relativePath,
+                    fallbackTitle: fileNameNoExt
+                )
+
+                loaded.append(
+                    NoteDocument(
+                        relativePath: entry.relativePath,
+                        title: parsed.title ?? fileNameNoExt,
+                        folderPath: folder,
+                        rawContent: raw,
+                        body: parsed.body,
+                        frontmatterTags: parsed.frontmatterTags,
+                        inlineTags: parsed.inlineTags,
+                        outgoingLinks: parsed.outgoingLinks,
+                        tasks: parsed.tasks,
+                        createdAt: entry.createdAt,
+                        modifiedAt: entry.modifiedAt
+                    )
+                )
+            }
+
+            self.notes = loaded.sorted { $0.modifiedAt > $1.modifiedAt }
+
+            let allDirs = (try? fileSystem.listDirectoriesRecursively(under: "")) ?? []
+            self.noteFolders = allDirs.filter { dir in
+                let top = dir.components(separatedBy: "/").first ?? ""
+                return !VaultPaths.reservedTopLevelDirectories.contains(top)
+            }
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func reloadStoredFiles() {
+        do {
+            let entries = try fileSystem.listFilesRecursively(under: VaultPaths.filesDirectory)
+            var loaded: [StoredFile] = []
+            let prefix = VaultPaths.filesDirectory + "/"
+
+            for entry in entries {
+                let fileName = (entry.relativePath as NSString).lastPathComponent
+                let ext = (fileName as NSString).pathExtension.lowercased()
+                let insideFiles = entry.relativePath.hasPrefix(prefix)
+                    ? String(entry.relativePath.dropFirst(prefix.count))
+                    : entry.relativePath
+                let folder = (insideFiles as NSString).deletingLastPathComponent
+                let record = metadata.fileRecords[entry.relativePath]
+
+                loaded.append(
+                    StoredFile(
+                        relativePath: entry.relativePath,
+                        fileName: fileName,
+                        fileExtension: ext,
+                        folderPath: folder,
+                        fileSize: entry.fileSize,
+                        createdAt: entry.createdAt,
+                        modifiedAt: entry.modifiedAt,
+                        tags: record?.tags ?? [],
+                        notes: record?.notes ?? ""
+                    )
+                )
+            }
+
+            self.storedFiles = loaded.sorted { $0.modifiedAt > $1.modifiedAt }
+
+            let dirs = (try? fileSystem.listDirectoriesRecursively(under: VaultPaths.filesDirectory)) ?? []
+            self.fileFolders = dirs.map { dir in
+                dir.hasPrefix(prefix) ? String(dir.dropFirst(prefix.count)) : dir
+            }
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Computed Aggregates
+
+    /// All tasks discovered across every Markdown note in the vault.
+    public var allTasks: [TaskItem] {
+        notes.flatMap { $0.tasks }
+    }
+
+    public var openTasksCount: Int {
+        allTasks.filter { !$0.isCompleted }.count
+    }
+
+    /// Unified tag counts across Notes, Tasks, and Stored Files.
+    public var allTagsWithCounts: [(tag: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for note in notes {
+            for tag in note.allTags {
+                counts[tag, default: 0] += 1
+            }
+        }
+        for file in storedFiles {
+            for tag in file.tags {
+                counts[tag, default: 0] += 1
+            }
+        }
+        return counts
+            .map { (tag: $0.key, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.tag < rhs.tag
+            }
+    }
+
+    public var allTaskTags: [String] {
+        var set = Set<String>()
+        for task in allTasks {
+            set.formUnion(task.allTags)
+        }
+        return set.sorted()
+    }
+
+    public var allFileTags: [String] {
+        var set = Set<String>()
+        for file in storedFiles {
+            set.formUnion(file.tags)
+        }
+        return set.sorted()
+    }
+
+    // MARK: - Note CRUD & Wiki-Link Navigation
+
+    public func note(at relativePath: String) -> NoteDocument? {
+        notes.first { $0.relativePath == relativePath }
+    }
+
+    /// Resolves a wiki-link target (e.g. `Project Plan` or `Projects/Project Plan`) to an existing note.
+    public func resolveNote(matching target: String) -> NoteDocument? {
+        let cleaned = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let lower = cleaned.lowercased()
+        let lowerWithExt = lower.hasSuffix(".md") ? lower : "\(lower).md"
+
+        // 1. Exact relative path match
+        if let exact = notes.first(where: { $0.relativePath.lowercased() == lowerWithExt }) {
+            return exact
+        }
+        // 2. Title match
+        if let byTitle = notes.first(where: { $0.title.lowercased() == lower }) {
+            return byTitle
+        }
+        // 3. Filename (without extension) match
+        return notes.first { note in
+            let fileBase = ((note.relativePath as NSString).lastPathComponent as NSString).deletingPathExtension
+            return fileBase.lowercased() == lower
+        }
+    }
+
+    /// Opens an existing note matching a wiki-link target, or creates a new `.md` file automatically if it doesn't exist.
+    @discardableResult
+    public func openOrCreateLinkedNote(target: String, defaultFolder: String = "") -> NoteDocument? {
+        if let existing = resolveNote(matching: target) {
+            return existing
+        }
+
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Support folder-qualified wiki-links like `[[Projects/Alpha]]`
+        let folder: String
+        let title: String
+        if trimmed.contains("/") {
+            folder = (trimmed as NSString).deletingLastPathComponent
+            title = (trimmed as NSString).lastPathComponent
+        } else {
+            folder = defaultFolder
+            title = trimmed
+        }
+
+        return createNote(title: title, inFolder: folder, initialBody: "# \(title)\n\n")
+    }
+
+    /// Returns all notes that link to the specified note via `[[...]]`.
+    public func backlinks(for note: NoteDocument) -> [NoteDocument] {
+        let targetTitle = note.title.lowercased()
+        let targetPathNoExt = (note.relativePath as NSString).deletingPathExtension.lowercased()
+        let targetFileBase = ((note.relativePath as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+
+        return notes.filter { candidate in
+            guard candidate.relativePath != note.relativePath else { return false }
+            return candidate.outgoingLinks.contains { link in
+                let t = link.target.lowercased()
+                return t == targetTitle || t == targetPathNoExt || t == targetFileBase
+            }
+        }
+    }
+
+    @discardableResult
+    public func createNote(
+        title: String = "Untitled Note",
+        inFolder folder: String = "",
+        tags: [String] = [],
+        initialBody: String? = nil
+    ) -> NoteDocument? {
+        let sanitizedFileName = sanitizeNoteFileName(title)
+        let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+
+        var candidate = cleanFolder.isEmpty
+            ? "\(sanitizedFileName).md"
+            : "\(cleanFolder)/\(sanitizedFileName).md"
+        var counter = 1
+        while fileSystem.fileExists(relativePath: candidate) {
+            candidate = cleanFolder.isEmpty
+                ? "\(sanitizedFileName) \(counter).md"
+                : "\(cleanFolder)/\(sanitizedFileName) \(counter).md"
+            counter += 1
+        }
+
+        let body = initialBody ?? "# \(title)\n\n"
+        let raw = MarkdownParser.serialize(title: nil, frontmatterTags: tags, body: body)
+
+        do {
+            try fileSystem.writeString(raw, relativePath: candidate)
+            reloadNotes()
+            return note(at: candidate)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func createNoteFolder(named name: String, parentFolder: String = "") {
+        let sanitized = sanitizeNoteFileName(name)
+        let cleanParent = parentFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let rel = cleanParent.isEmpty ? sanitized : "\(cleanParent)/\(sanitized)"
+        do {
+            try fileSystem.ensureDirectoryExists(relativePath: rel)
+            reloadNotes()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func saveNoteBody(_ newBody: String, for relativePath: String) {
+        guard let existing = note(at: relativePath) else { return }
+        var frontmatterTitle = MarkdownParser.splitFrontmatter(existing.rawContent).title
+        if let leadingHeading = MarkdownParser.extractLeadingHeading(from: newBody),
+           let existingTitle = frontmatterTitle,
+           existingTitle != leadingHeading {
+            frontmatterTitle = nil
+        }
+        let raw = MarkdownParser.serialize(
+            title: frontmatterTitle,
+            frontmatterTags: existing.frontmatterTags,
+            body: newBody
+        )
+        do {
+            try fileSystem.writeString(raw, relativePath: relativePath)
+            reloadNotes()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func renameNote(at relativePath: String, toNewTitle newTitle: String) -> String? {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let existing = note(at: relativePath) else { return nil }
+
+        let sanitized = sanitizeNoteFileName(trimmed)
+        let newRel = existing.folderPath.isEmpty
+            ? "\(sanitized).md"
+            : "\(existing.folderPath)/\(sanitized).md"
+
+        let existingFrontmatterTitle = MarkdownParser.splitFrontmatter(existing.rawContent).title
+        let updatedBody = MarkdownParser.replacingLeadingHeading(in: existing.body, with: trimmed)
+        let updatedFrontmatterTitle: String? = (trimmed == sanitized) ? nil : trimmed
+        let needsContentUpdate = existingFrontmatterTitle != updatedFrontmatterTitle || updatedBody != existing.body
+
+        let isCaseOnlyRename = newRel != relativePath && newRel.lowercased() == relativePath.lowercased()
+        if newRel == relativePath && !needsContentUpdate {
+            return relativePath
+        }
+        if newRel != relativePath && !isCaseOnlyRename && fileSystem.fileExists(relativePath: newRel) {
+            lastErrorMessage = "A note named '\(sanitized).md' already exists in this folder."
+            return nil
+        }
+
+        do {
+            if newRel != relativePath {
+                try fileSystem.moveItem(fromRelativePath: relativePath, toRelativePath: newRel)
+            }
+            if needsContentUpdate {
+                let raw = MarkdownParser.serialize(
+                    title: updatedFrontmatterTitle,
+                    frontmatterTags: existing.frontmatterTags,
+                    body: updatedBody
+                )
+                try fileSystem.writeString(raw, relativePath: newRel)
+            }
+            reloadNotes()
+            return newRel
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func addTag(_ tag: String, toNote relativePath: String) {
+        let norm = TagNormalizer.normalize(tag)
+        guard !norm.isEmpty, let existing = note(at: relativePath) else { return }
+        var tags = existing.frontmatterTags
+        if !tags.contains(norm) {
+            tags.append(norm)
+            let frontmatterTitle = MarkdownParser.splitFrontmatter(existing.rawContent).title
+            let raw = MarkdownParser.serialize(title: frontmatterTitle, frontmatterTags: tags, body: existing.body)
+            do {
+                try fileSystem.writeString(raw, relativePath: relativePath)
+                reloadNotes()
+            } catch {
+                lastErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func removeTag(_ tag: String, fromNote relativePath: String) {
+        let norm = TagNormalizer.normalize(tag)
+        guard let existing = note(at: relativePath) else { return }
+        let updated = existing.frontmatterTags.filter { TagNormalizer.normalize($0) != norm }
+        let frontmatterTitle = MarkdownParser.splitFrontmatter(existing.rawContent).title
+        let raw = MarkdownParser.serialize(title: frontmatterTitle, frontmatterTags: updated, body: existing.body)
+        do {
+            try fileSystem.writeString(raw, relativePath: relativePath)
+            reloadNotes()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func deleteNote(at relativePath: String) {
+        do {
+            try fileSystem.deleteItem(relativePath: relativePath)
+            reloadNotes()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Tasks
+
+    public func toggleTask(_ task: TaskItem) {
+        do {
+            let raw = try fileSystem.readString(relativePath: task.noteRelativePath)
+            let updated = MarkdownParser.togglingTask(in: raw, atLine: task.lineIndex)
+            try fileSystem.writeString(updated, relativePath: task.noteRelativePath)
+            reloadNotes()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    /// Creates a new task directly from the Tasks window, appending it to the chosen note (default `Tasks.md`).
+    public func createTask(text: String, tags: [String] = [], inNoteRelativePath targetPath: String? = nil) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let notePath = targetPath ?? VaultPaths.defaultTasksNote
+        if !fileSystem.fileExists(relativePath: notePath) {
+            let initial = "# Tasks\n\n"
+            try? fileSystem.writeString(initial, relativePath: notePath)
+        }
+
+        var taskLine = "- [ ] \(trimmed)"
+        let existingInlineTags = Set(MarkdownParser.extractInlineTags(from: trimmed))
+        let extraTags = tags
+            .map(TagNormalizer.normalize)
+            .filter { !$0.isEmpty && !existingInlineTags.contains($0) }
+        if !extraTags.isEmpty {
+            taskLine += " " + extraTags.map { "#\($0)" }.joined(separator: " ")
+        }
+
+        do {
+            let raw = (try? fileSystem.readString(relativePath: notePath)) ?? "# Tasks\n\n"
+            let separator = raw.isEmpty || raw.hasSuffix("\n") ? "" : "\n"
+            let updated = raw + separator + taskLine + "\n"
+            try fileSystem.writeString(updated, relativePath: notePath)
+            reloadNotes()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Markdown Import
+
+    @discardableResult
+    public func importMarkdown(from urls: [URL], intoFolder folder: String = "") -> MarkdownImportSummary? {
+        do {
+            let summary = try importer.importURLs(urls, intoFolder: folder)
+            reloadNotes()
+            return summary
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    // MARK: - Automatic Image Embedding
+
+    public func embedImage(_ image: NSImage, preferredName: String = "image") -> String? {
+        do {
+            return try attachmentManager.saveImage(image, preferredName: preferredName)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func embedImageFile(from url: URL) -> String? {
+        do {
+            return try attachmentManager.importImageFile(from: url)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    // MARK: - In-Built File Storage & Tagging
+
+    public func importStoredFiles(from urls: [URL], intoSubfolder subfolder: String = "", tags: [String] = []) {
+        let cleanSub = subfolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let baseDir = cleanSub.isEmpty ? VaultPaths.filesDirectory : "\(VaultPaths.filesDirectory)/\(cleanSub)"
+        let normalizedTags = tags.map(TagNormalizer.normalize).filter { !$0.isEmpty }
+
+        do {
+            try fileSystem.ensureDirectoryExists(relativePath: baseDir)
+            for url in urls {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+                if isDir.boolValue {
+                    try importStoredDirectory(url, intoBase: "\(baseDir)/\(url.lastPathComponent)", tags: normalizedTags)
+                } else {
+                    let destPath = uniqueStoredFilePath(inDirectory: baseDir, fileName: url.lastPathComponent)
+                    try fileSystem.copyExternalFile(from: url, toRelativePath: destPath)
+                    if !normalizedTags.isEmpty {
+                        var rec = metadata.fileRecords[destPath] ?? StoredFileMetadataRecord()
+                        rec.tags = Array(Set(rec.tags + normalizedTags)).sorted()
+                        metadata.fileRecords[destPath] = rec
+                    }
+                }
+            }
+            saveMetadata()
+            reloadStoredFiles()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func importStoredDirectory(_ dirURL: URL, intoBase baseDir: String, tags: [String]) throws {
+        try fileSystem.ensureDirectoryExists(relativePath: baseDir)
+        guard let enumerator = FileManager.default.enumerator(
+            at: dirURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        let prefix = dirURL.standardizedFileURL.path.hasSuffix("/")
+            ? dirURL.standardizedFileURL.path
+            : dirURL.standardizedFileURL.path + "/"
+
+        for case let itemURL as URL in enumerator {
+            let std = itemURL.standardizedFileURL
+            let values = try? std.resourceValues(forKeys: [.isDirectoryKey])
+            if values?.isDirectory == true { continue }
+            guard std.path.hasPrefix(prefix) else { continue }
+            let rel = String(std.path.dropFirst(prefix.count))
+            let parentRel = (rel as NSString).deletingLastPathComponent
+            let targetDir = parentRel.isEmpty ? baseDir : "\(baseDir)/\(parentRel)"
+            let destPath = uniqueStoredFilePath(inDirectory: targetDir, fileName: std.lastPathComponent)
+            try fileSystem.copyExternalFile(from: std, toRelativePath: destPath)
+            if !tags.isEmpty {
+                var rec = metadata.fileRecords[destPath] ?? StoredFileMetadataRecord()
+                rec.tags = Array(Set(rec.tags + tags)).sorted()
+                metadata.fileRecords[destPath] = rec
+            }
+        }
+    }
+
+    public func createStoredFileFolder(named name: String, inSubfolder subfolder: String = "") {
+        let sanitized = sanitizeNoteFileName(name)
+        let cleanSub = subfolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let rel = cleanSub.isEmpty
+            ? "\(VaultPaths.filesDirectory)/\(sanitized)"
+            : "\(VaultPaths.filesDirectory)/\(cleanSub)/\(sanitized)"
+        do {
+            try fileSystem.ensureDirectoryExists(relativePath: rel)
+            reloadStoredFiles()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func addTag(_ tag: String, toStoredFile relativePath: String) {
+        let norm = TagNormalizer.normalize(tag)
+        guard !norm.isEmpty else { return }
+        var record = metadata.fileRecords[relativePath] ?? StoredFileMetadataRecord()
+        if !record.tags.contains(norm) {
+            record.tags.append(norm)
+            record.tags.sort()
+            metadata.fileRecords[relativePath] = record
+            saveMetadata()
+            reloadStoredFiles()
+        }
+    }
+
+    public func removeTag(_ tag: String, fromStoredFile relativePath: String) {
+        let norm = TagNormalizer.normalize(tag)
+        guard var record = metadata.fileRecords[relativePath] else { return }
+        record.tags.removeAll { $0 == norm }
+        metadata.fileRecords[relativePath] = record
+        saveMetadata()
+        reloadStoredFiles()
+    }
+
+    public func deleteStoredFile(at relativePath: String) {
+        do {
+            try fileSystem.deleteItem(relativePath: relativePath)
+            metadata.fileRecords.removeValue(forKey: relativePath)
+            saveMetadata()
+            reloadStoredFiles()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func resolvedURL(for relativePath: String) -> URL {
+        fileSystem.resolvedURL(forRelativePath: relativePath)
+    }
+
+    // MARK: - Metadata Persistence
+
+    public func setPreferredEditorMode(_ mode: NoteEditorMode) {
+        metadata.preferredEditorMode = mode
+        saveMetadata()
+    }
+
+    private func loadMetadata() {
+        guard fileSystem.fileExists(relativePath: VaultPaths.metadataFile),
+              let data = try? fileSystem.readData(relativePath: VaultPaths.metadataFile),
+              let decoded = try? JSONDecoder().decode(VaultMetadata.self, from: data) else {
+            return
+        }
+        self.metadata = decoded
+    }
+
+    private func saveMetadata() {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(metadata)
+            try fileSystem.writeData(data, relativePath: VaultPaths.metadataFile)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Helpers & Starter Seed
+
+    private func uniqueStoredFilePath(inDirectory dir: String, fileName: String) -> String {
+        var candidate = "\(dir)/\(fileName)"
+        let nsName = fileName as NSString
+        let base = nsName.deletingPathExtension
+        let ext = nsName.pathExtension
+        var counter = 1
+        while fileSystem.fileExists(relativePath: candidate) {
+            let numbered = ext.isEmpty ? "\(base) \(counter)" : "\(base) \(counter).\(ext)"
+            candidate = "\(dir)/\(numbered)"
+            counter += 1
+        }
+        return candidate
+    }
+
+    private func sanitizeNoteFileName(_ raw: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: invalid)
+            .joined(separator: "-")
+        return cleaned.isEmpty ? "Untitled" : cleaned
+    }
+
+    private func seedStarterNotes() {
+        let welcomeBody = """
+        # Welcome to Biseo
+
+        Biseo is your native macOS desktop assistant built on plain, portable Markdown files.
+
+        ## Key Features
+        - **Easy & Pro Modes**: Switch between visual formatting (**Easy**) and raw Markdown (**Pro**) anytime using the toggle above.
+        - **Wiki-Links**: Click [[Getting Started]] or type any `[[New Note]]` link — clicking an uncreated link automatically creates the Markdown file!
+        - **Tasks Everywhere**: Tasks written inside any note automatically appear in the **Tasks** view.
+        - **Embedded Images**: Paste (`Cmd+V`) or drag-and-drop any image directly into a note to store it automatically in `attachments/`.
+        - **File Vault**: Store PDFs, spreadsheets, and documents in **Files** and organize them with `#tags`.
+
+        ## Quick Tasks
+        - [ ] Try switching between Easy and Pro mode #onboarding
+        - [ ] Click [[Project Ideas]] to auto-create a linked note #onboarding
+        - [ ] Drag a file into the Files vault and add a tag #files
+        """
+
+        let gettingStartedBody = """
+        # Getting Started
+
+        All of your notes are stored as standard `.md` files inside your vault folder, making it easy to export or open them with any other editor.
+
+        Back to [[Welcome to Biseo]].
+
+        - [ ] Import an existing Markdown folder via File > Import Markdown #setup
+        - [x] Create your Biseo vault #setup
+        """
+
+        let rawWelcome = MarkdownParser.serialize(title: nil, frontmatterTags: ["welcome", "guide"], body: welcomeBody)
+        let rawGettingStarted = MarkdownParser.serialize(title: nil, frontmatterTags: ["guide"], body: gettingStartedBody)
+
+        try? fileSystem.writeString(rawWelcome, relativePath: "Welcome to Biseo.md")
+        try? fileSystem.writeString(rawGettingStarted, relativePath: "Getting Started.md")
+    }
+}

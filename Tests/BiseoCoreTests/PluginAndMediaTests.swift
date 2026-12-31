@@ -1,0 +1,257 @@
+import BiseoCore
+import Foundation
+import Testing
+
+private final class TestKeyStorage: APIKeyStorage, @unchecked Sendable {
+    private var keys: [String: String] = [:]
+
+    func saveAPIKey(_ key: String, for account: String) throws {
+        keys[account] = key
+    }
+
+    func loadAPIKey(for account: String) throws -> String? {
+        keys[account]
+    }
+
+    func deleteAPIKey(for account: String) throws {
+        keys.removeValue(forKey: account)
+    }
+}
+
+private final class RecordingAITransport: AIHTTPTransport, @unchecked Sendable {
+    var requests: [URLRequest] = []
+    let handler: @Sendable (URLRequest) -> (Data, Int)
+
+    init(handler: @escaping @Sendable (URLRequest) -> (Data, Int)) {
+        self.handler = handler
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        let (data, status) = handler(request)
+        let url = request.url ?? URL(string: "https://example.com")!
+        let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        return (data, http)
+    }
+}
+
+private struct SampleCustomPlugin: BiseoPlugin {
+    let manifest = BiseoPluginManifest(
+        id: "com.example.plugin.sample",
+        name: "Sample Plugin",
+        version: "0.1.0",
+        summary: "Test plugin for verifying programmatic registration.",
+        author: "Tester"
+    )
+
+    func register(into registrar: any BiseoPluginRegistrar) {
+        registrar.registerSlashCommand(SlashCommandDefinition(
+            id: "com.example.plugin.sample.slash.hello",
+            trigger: "hello",
+            aliases: ["hi"],
+            title: "Say Hello",
+            subtitle: "Inserts a friendly greeting",
+            systemImage: "hand.wave",
+            category: "Sample",
+            pluginID: manifest.id,
+            handler: { ctx in
+                let target = ctx.arguments.isEmpty ? "World" : ctx.arguments
+                return .insertMarkdown("Hello, \(target)!")
+            }
+        ))
+
+        registrar.registerPaletteCommand(PaletteCommandDefinition(
+            id: "com.example.plugin.sample.palette.ping",
+            title: "Sample: Ping",
+            subtitle: "Runs a sample palette command",
+            category: "Sample",
+            systemImage: "bell",
+            keywords: ["sample", "ping", "test"],
+            pluginID: manifest.id,
+            handler: { _ in "Pong" }
+        ))
+    }
+}
+
+@Suite("Plugin System, Slash Commands, Command Palette & Media AI Tests")
+struct PluginAndMediaTests {
+    @Test("Registers and unregisters third-party plugins across separate slash and palette registries")
+    func pluginLifecycleAcrossSeparateRegistries() {
+        let manager = BiseoPluginManager.makeDefault()
+        let initialSlashCount = manager.slashCommands.allCommands().count
+        let initialPaletteCount = manager.paletteCommands.allCommands().count
+
+        manager.register(SampleCustomPlugin())
+
+        #expect(manager.registeredPlugins.contains(where: { $0.id == "com.example.plugin.sample" }))
+        #expect(manager.slashCommands.command(forTrigger: "hello") != nil)
+        #expect(manager.slashCommands.command(forTrigger: "hi")?.id == "com.example.plugin.sample.slash.hello")
+        #expect(manager.paletteCommands.search(query: "ping").first?.id == "com.example.plugin.sample.palette.ping")
+        #expect(manager.slashCommands.allCommands().count == initialSlashCount + 1)
+        #expect(manager.paletteCommands.allCommands().count == initialPaletteCount + 1)
+
+        manager.unregister(pluginID: "com.example.plugin.sample")
+
+        #expect(manager.slashCommands.command(forTrigger: "hello") == nil)
+        #expect(manager.paletteCommands.search(query: "ping").isEmpty)
+        #expect(manager.slashCommands.allCommands().count == initialSlashCount)
+        #expect(manager.paletteCommands.allCommands().count == initialPaletteCount)
+    }
+
+    @Test("SlashCommandParser detects valid triggers and ignores URLs and file paths")
+    func slashParserDetection() {
+        let manager = BiseoPluginManager.makeDefault()
+        let registry = manager.slashCommands
+
+        // Start of document
+        let m1 = SlashCommandParser.detectTrigger(in: "/", cursorUTF16Offset: 1, registry: registry)
+        #expect(m1?.range == NSRange(location: 0, length: 1))
+        #expect(m1?.rawQuery == "")
+
+        // After whitespace
+        let text2 = "Draft note /im"
+        let m2 = SlashCommandParser.detectTrigger(in: text2, cursorUTF16Offset: (text2 as NSString).length, registry: registry)
+        #expect(m2?.commandToken == "im")
+        #expect(m2?.inlineArguments == "")
+
+        // Inline arguments for known command
+        let text3 = "/quote stoicism and focus"
+        let m3 = SlashCommandParser.detectTrigger(in: text3, cursorUTF16Offset: (text3 as NSString).length, registry: registry)
+        #expect(m3?.commandToken == "quote")
+        #expect(m3?.inlineArguments == "stoicism and focus")
+
+        // Unknown command followed by space dismisses
+        let text4 = "/unknowncmd hello"
+        let m4 = SlashCommandParser.detectTrigger(in: text4, cursorUTF16Offset: (text4 as NSString).length, registry: registry)
+        #expect(m4 == nil)
+
+        // URLs and paths should NOT trigger
+        let urlText = "Visit https://example.com/path"
+        #expect(SlashCommandParser.detectTrigger(in: urlText, cursorUTF16Offset: (urlText as NSString).length, registry: registry) == nil)
+
+        let pathText = "folder/subfolder"
+        #expect(SlashCommandParser.detectTrigger(in: pathText, cursorUTF16Offset: (pathText as NSString).length, registry: registry) == nil)
+    }
+
+    @Test("CommandPaletteRegistry respects requiresActiveNote and searches keywords")
+    func commandPaletteSearchAndFiltering() {
+        let manager = BiseoPluginManager.makeDefault()
+
+        let withoutNote = manager.paletteCommands.search(query: "Generate Image", hasActiveNote: false)
+        #expect(withoutNote.isEmpty)
+
+        let withNote = manager.paletteCommands.search(query: "Generate Image", hasActiveNote: true)
+        #expect(withNote.first?.id == "\(AIBiseoPlugin.pluginID).palette.image")
+
+        let newNote = manager.paletteCommands.search(query: "new note", hasActiveNote: false)
+        #expect(newNote.first?.id == "\(CoreBiseoPlugin.pluginID).palette.newNote")
+    }
+
+    @Test("Uses dedicated Image & Video API keys when configured, and falls back to default AI key otherwise")
+    func imageAndVideoAPIKeyResolutionAndFallback() async throws {
+        let storage = TestKeyStorage()
+        try storage.saveAPIKey("sk-default-key", for: AIAgentSettingsStore.keychainAccount(for: .openAI))
+
+        let config = AIAgentConfiguration(preset: .openAI)
+        let dummyPNG = Data([0x89, 0x50, 0x4E, 0x47]).base64EncodedString()
+
+        let transport = RecordingAITransport { req in
+            if req.url?.absoluteString.contains("/images/generations") == true {
+                return (Data(#"{"data":[{"b64_json":"\#(dummyPNG)"}]}"#.utf8), 200)
+            }
+            return (Data(#"{"id":"vid_123","status":"queued"}"#.utf8), 200)
+        }
+        let client = AIAgentClient(transport: transport, keyStorage: storage)
+
+        // 1. Without dedicated keys -> falls back to default key
+        _ = try await client.generateImage(prompt: "A mountain", configuration: config)
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer sk-default-key")
+
+        let videoFallback = try await client.generateVideo(prompt: "Ocean waves", configuration: config)
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer sk-default-key")
+        #expect(videoFallback.statusMessage?.contains("vid_123") == true)
+
+        // 2. With dedicated Image and Video keys -> uses specialized keys instead of default
+        try storage.saveAPIKey("sk-image-only", for: AIAgentSettingsStore.mediaKeychainAccount(for: .image))
+        try storage.saveAPIKey("sk-video-only", for: AIAgentSettingsStore.mediaKeychainAccount(for: .video))
+
+        _ = try await client.generateImage(prompt: "A lantern", configuration: config)
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer sk-image-only")
+
+        _ = try await client.generateVideo(prompt: "City rain", configuration: config)
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer sk-video-only")
+    }
+
+    @Test("AIBiseoPlugin /quote and /image slash commands execute end-to-end")
+    func aiPluginSlashCommandsEndToEnd() async throws {
+        let storage = TestKeyStorage()
+        try storage.saveAPIKey("sk-default", for: AIAgentSettingsStore.keychainAccount(for: .openAI))
+        try storage.saveAPIKey("sk-img-override", for: AIAgentSettingsStore.mediaKeychainAccount(for: .image))
+
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+        let pngB64 = pngBytes.base64EncodedString()
+
+        let transport = RecordingAITransport { req in
+            if req.url?.absoluteString.contains("/images/generations") == true {
+                return (Data(#"{"data":[{"b64_json":"\#(pngB64)"}]}"#.utf8), 200)
+            }
+            return (Data(#"{"choices":[{"message":{"content":"> \"Simplicity is the ultimate sophistication.\" — Leonardo da Vinci"}}]}"#.utf8), 200)
+        }
+
+        let client = AIAgentClient(transport: transport, keyStorage: storage)
+        let manager = BiseoPluginManager.makeDefault()
+        let config = AIAgentConfiguration(preset: .openAI)
+
+        // Test /quote
+        let quoteCmd = try #require(manager.slashCommands.command(forTrigger: "quote"))
+        let quoteCtx = SlashCommandContext(
+            noteTitle: "Design",
+            noteBody: "# Design",
+            noteRelativePath: "Design.md",
+            arguments: "simplicity",
+            aiConfiguration: config,
+            aiClient: client,
+            saveAttachment: { _, _, _ in "attachments/unused.png" }
+        )
+        let quoteResult = try await quoteCmd.handler(quoteCtx)
+        #expect(quoteResult == .insertMarkdown("> \"Simplicity is the ultimate sophistication.\" — Leonardo da Vinci"))
+
+        // Test /image
+        let imgCmd = try #require(manager.slashCommands.command(forTrigger: "img"))
+        let imgCtx = SlashCommandContext(
+            noteTitle: "Design",
+            noteBody: "# Design",
+            noteRelativePath: "Design.md",
+            arguments: "minimalist desk",
+            aiConfiguration: config,
+            aiClient: client,
+            saveAttachment: { data, ext, _ in
+                #expect(data == pngBytes)
+                #expect(ext == "png")
+                return "attachments/ai-image.png"
+            }
+        )
+        let imgResult = try await imgCmd.handler(imgCtx)
+        #expect(imgResult == .insertImage(relativePath: "attachments/ai-image.png", alt: "minimalist desk"))
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer sk-img-override")
+    }
+
+    @Test("Decodes legacy AIAgentConfiguration JSON cleanly with default media fields")
+    func decodesLegacyConfiguration() throws {
+        let legacyJSON = """
+        {
+          "preset": "openRouter",
+          "endpointURL": "https://openrouter.ai/api/v1/chat/completions",
+          "model": "anthropic/claude-sonnet-4",
+          "wireFormat": "openAICompatible",
+          "systemPrompt": "Custom prompt"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AIAgentConfiguration.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.preset == .openRouter)
+        #expect(decoded.imageModel == AIAgentConfiguration.defaultImageModel)
+        #expect(decoded.videoModel == AIAgentConfiguration.defaultVideoModel)
+        #expect(decoded.resolvedImageEndpointURL == AIAgentConfiguration.fallbackImageEndpointURL)
+        #expect(decoded.resolvedVideoEndpointURL == AIAgentConfiguration.fallbackVideoEndpointURL)
+    }
+}

@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Biseo — Calm, Native macOS Markdown Notes, Tasks &amp; Files</title>
+  <meta name="description" content="Biseo (비서) is a native macOS desktop note, task, and file app built with Swift, SwiftUI, and AppKit on top of plain, portable Markdown files.">
+  <meta property="og:title" content="Biseo — Native macOS Markdown Workspace">
+  <meta property="og:description" content="Easy &amp; Pro Markdown modes, cross-document tasks, built-in vault file storage, CSS themes, and optional BYOK AI — all stored as plain .md files.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/screenshots/easy-mode.png">
+  <link rel="icon" type="image/png" href="assets/biseo_icon.png">
+  <link rel="apple-touch-icon" href="assets/biseo_icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    (function () {
+      const saved = localStorage.getItem('biseo-site-theme');
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (saved === 'dark' || (!saved && prefersDark)) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <!-- Navbar -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Biseo Home">
+        <img class="brand-icon" src="assets/biseo_icon.png" alt="Biseo app icon" width="28" height="28">
+        <span class="brand-name">Biseo</span>
+        <span class="version-pill">v0.2.5 Alpha</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#ai-plugins">AI &amp; Plugins</a>
+        <a href="#themes">Themes</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">
+          <svg class="icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+
+        <a class="btn btn-ghost hide-sm" href="https://github.com/knightlightdigital/Biseo" target="_blank" rel="noopener noreferrer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+
+        <a class="btn btn-primary" href="https://github.com/knightlightdigital/Biseo/releases/latest" target="_blank" rel="noopener noreferrer">
+          Download
+        </a>
+
+        <button class="icon-btn mobile-menu-btn" id="mobile-menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobile-nav">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" x2="20" y1="7" y2="7"></line>
+            <line x1="4" x2="20" y1="12" y2="12"></line>
+            <line x1="4" x2="20" y1="17" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-nav" id="mobile-nav" hidden>
+      <a href="#features">Features</a>
+      <a href="#ai-plugins">AI &amp; Plugins</a>
+      <a href="#themes">Themes</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/knightlightdigital/Biseo" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero Section -->
+    <section class="hero" id="top">
+      <div class="hero-backdrop" aria-hidden="true"></div>
+      <div class="container">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span>비서 &middot; &ldquo;bee-suh&rdquo; &middot; Your calm macOS assistant</span>
+          </div>
+
+          <h1 class="hero-title">
+            A serene, native workspace for your <em>plain Markdown</em>.
+          </h1>
+
+          <p class="hero-subtitle">
+            Notes, cross-document tasks, vault file storage, and optional BYOK AI &mdash; crafted with Swift, SwiftUI, and AppKit on top of portable <code>.md</code> files you own forever.
+          </p>
+
+          <div class="hero-ctas">
+            <a class="btn btn-primary btn-lg" href="https://github.com/knightlightdigital/Biseo/releases/latest" target="_blank" rel="noopener noreferrer">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" x2="12" y1="15" y2="3"></line>
+              </svg>
+              Download for macOS
+            </a>
+            <a class="btn btn-outline btn-lg" href="https://github.com/knightlightdigital/Biseo" target="_blank" rel="noopener noreferrer">
+              Explore Source on GitHub
+            </a>
+          </div>
+
+          <p class="hero-meta">
+            Universal macOS (Apple Silicon &amp; Intel) &middot; Local-first vault &middot; PolyForm Noncommercial 1.0.0
+          </p>
+        </div>
+
+        <!-- Hero Interactive 4-Screenshot Showcase -->
+        <div class="showcase" aria-label="Biseo application screenshots">
+          <div class="showcase-tabs" role="tablist" aria-label="Choose a workspace view">
+            <button class="showcase-tab is-active" role="tab" aria-selected="true" aria-controls="panel-easy" id="tab-easy" data-index="0" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <span>Easy Mode</span>
+            </button>
+            <button class="showcase-tab" role="tab" aria-selected="false" aria-controls="panel-pro" id="tab-pro" data-index="1" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+              <span>Pro Mode</span>
+            </button>
+            <button class="showcase-tab" role="tab" aria-selected="false" aria-controls="panel-tasks" id="tab-tasks" data-index="2" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 11l3 3L22 4"></path>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+              </svg>
+              <span>Tasks</span>
+            </button>
+            <button class="showcase-tab" role="tab" aria-selected="false" aria-controls="panel-files" id="tab-files" data-index="3" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>
+              </svg>
+              <span>Files Vault</span>
+            </button>
+          </div>
+
+          <div class="showcase-stage">
+            <figure class="showcase-slide is-active" id="panel-easy" role="tabpanel" aria-labelledby="tab-easy" data-index="0">
+              <button class="zoom-trigger" type="button" data-zoom-src="assets/screenshots/easy-mode.png" data-zoom-caption="Easy Mode — Distraction-free visual rich-text editor with inline images, tags, and outgoing/backlinks inspector, saved cleanly as plain .md." aria-label="Enlarge Easy Mode screenshot">
+                <img src="assets/screenshots/easy-mode.png" alt="Biseo Easy Mode showing a rich-text visual note about Planet Saturn with an embedded image, tags, and links inspector" width="1600" height="1000">
+                <span class="zoom-hint">Click to enlarge</span>
+              </button>
+            </figure>
+
+            <figure class="showcase-slide" id="panel-pro" role="tabpanel" aria-labelledby="tab-pro" data-index="1" hidden>
+              <button class="zoom-trigger" type="button" data-zoom-src="assets/screenshots/pro-mode.png" data-zoom-caption="Pro Mode — Syntax-highlighted raw Markdown editing with formatting toolbar, attachment links, and optional side-by-side live preview." aria-label="Enlarge Pro Mode screenshot">
+                <img src="assets/screenshots/pro-mode.png" alt="Biseo Pro Mode showing syntax-highlighted raw Markdown for the Planet Saturn note with attachment references" width="1600" height="1000" loading="lazy">
+                <span class="zoom-hint">Click to enlarge</span>
+              </button>
+            </figure>
+
+            <figure class="showcase-slide" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" data-index="2" hidden>
+              <button class="zoom-trigger" type="button" data-zoom-src="assets/screenshots/tasks.png" data-zoom-caption="Cross-Document Tasks — Automatically gathered from Markdown checkboxes across your vault with #tag filtering and in-place toggling." aria-label="Enlarge Tasks screenshot">
+                <img src="assets/screenshots/tasks.png" alt="Biseo Tasks window gathering open tasks from Markdown notes with tag filters and quick task creation" width="1600" height="1000" loading="lazy">
+                <span class="zoom-hint">Click to enlarge</span>
+              </button>
+            </figure>
+
+            <figure class="showcase-slide" id="panel-files" role="tabpanel" aria-labelledby="tab-files" data-index="3" hidden>
+              <button class="zoom-trigger" type="button" data-zoom-src="assets/screenshots/files.png" data-zoom-caption="In-Built Files Vault — Store documents, images, media, and archives inside your vault with drag-and-drop import, #tags, and QuickLook." aria-label="Enlarge Files Vault screenshot">
+                <img src="assets/screenshots/files.png" alt="Biseo Files view displaying stored images and media in the vault with category filters and metadata inspector" width="1600" height="1000" loading="lazy">
+                <span class="zoom-hint">Click to enlarge</span>
+              </button>
+            </figure>
+          </div>
+
+          <div class="showcase-caption-bar">
+            <p id="showcase-caption">
+              <strong>Easy Mode</strong> &mdash; Distraction-free visual rich-text editor with inline images, tags, and outgoing/backlinks inspector, saved cleanly as plain <code>.md</code>.
+            </p>
+            <div class="showcase-counter" aria-live="polite">
+              <span id="showcase-step">1</span> / 4
+            </div>
+          </div>
+
+          <!-- All 4 screenshots visible as quick thumbnails right in the hero -->
+          <div class="showcase-thumbs" aria-label="Screenshot thumbnails">
+            <button class="thumb-card is-active" type="button" data-index="0" aria-label="Show Easy Mode screenshot">
+              <img src="assets/screenshots/easy-mode.png" alt="" width="320" height="200">
+              <span>Easy Mode</span>
+            </button>
+            <button class="thumb-card" type="button" data-index="1" aria-label="Show Pro Mode screenshot">
+              <img src="assets/screenshots/pro-mode.png" alt="" width="320" height="200">
+              <span>Pro Mode</span>
+            </button>
+            <button class="thumb-card" type="button" data-index="2" aria-label="Show Tasks screenshot">
+              <img src="assets/screenshots/tasks.png" alt="" width="320" height="200">
+              <span>Tasks</span>
+            </button>
+            <button class="thumb-card" type="button" data-index="3" aria-label="Show Files Vault screenshot">
+              <img src="assets/screenshots/files.png" alt="" width="320" height="200">
+              <span>Files Vault</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Features Bento Section -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Core Capabilities</p>
+          <h2 class="section-title">Everything you need for daily thinking, nothing in your way.</h2>
+          <p class="section-desc">
+            Designed around plain Markdown files in <code>~/Documents/Biseo</code> so your notes remain fast, portable, and readable in any editor.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="card bento-span-2">
+            <div class="card-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+            </div>
+            <h3>Easy &amp; Pro Markdown Modes</h3>
+            <p>
+              Write visually in <strong>Easy Mode</strong> with a clean formatting bar and zero raw syntax clutter, or switch instantaneously to <strong>Pro Mode</strong> for syntax-highlighted Markdown and optional side-by-side preview.
+            </p>
+            <div class="pill-row">
+              <span class="pill">Visual Rich Text</span>
+              <span class="pill">Live Syntax Highlighting</span>
+              <span class="pill">Split Preview</span>
+              <span class="pill">Web Links &amp; /url</span>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+            </div>
+            <h3>Wiki-Links &amp; Organization</h3>
+            <p>
+              Connect ideas with <code>[[Note Name]]</code> &mdash; clicking a new link creates the <code>.md</code> file automatically. Inspect outgoing links and backlinks, pin key notes, and drag-and-drop to sort or organize into folders and tags.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 11l3 3L22 4"></path>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+              </svg>
+            </div>
+            <h3>Cross-Document Tasks</h3>
+            <p>
+              Automatically discovers <code>- [ ]</code> and <code>- [x]</code> checkboxes across every note in your vault. Filter by <code>#tags</code>, status, or search, add tasks directly to <code>Tasks.md</code>, and toggle lines in-place.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect>
+                <circle cx="9" cy="9" r="2"></circle>
+                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path>
+              </svg>
+            </div>
+            <h3>Vault Files &amp; Auto Images</h3>
+            <p>
+              Paste (<code>⌘V</code>) or drop images to auto-save into <code>attachments/</code>. Store PDFs, media, and archives in <code>files/</code> with subfolders, category filters, <code>#tags</code>, and native macOS QuickLook preview.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <path d="m8 11 4 4 4-4"></path>
+                <path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4"></path>
+              </svg>
+            </div>
+            <h3>Markdown Folder Import</h3>
+            <p>
+              Bring your existing library via <code>⇧⌘I</code>. Imports individual <code>.md</code> files or entire folder hierarchies while preserving YAML frontmatter tags, inline <code>#tags</code>, and referenced local images.
+            </p>
+          </article>
+
+          <article class="card bento-span-2">
+            <div class="card-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"></path>
+              </svg>
+            </div>
+            <h3>Native Swift Speed, Extensible Local-First Core</h3>
+            <p>
+              Built with a clean separation between <code>BiseoCore</code> (pure Swift library with a <code>VaultFileSystem</code> abstraction) and the native SwiftUI + AppKit desktop UI &mdash; engineered so future filesystem encryption, cloud sync, and integrations layer on without lock-in.
+            </p>
+            <div class="pill-row">
+              <span class="pill">SwiftUI + AppKit</span>
+              <span class="pill">Plain .md Vault</span>
+              <span class="pill">No Proprietary DB</span>
+              <span class="pill">Safe URL Handling</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- BYOK AI & Plugin Architecture Split Section -->
+    <section class="section section-muted" id="ai-plugins">
+      <div class="container">
+        <div class="split-layout">
+          <div class="split-content">
+            <p class="section-eyebrow">Optional Intelligence</p>
+            <h2 class="section-title">Bring Your Own Key AI &mdash; silent until you want it.</h2>
+            <p class="section-desc">
+              AI controls stay completely hidden unless you configure a provider in <strong>Settings (<code>⌘,</code>) &rarr; AI Agent</strong>. When enabled, press <code>⌘K</code> or click <strong>Ask AI</strong> to draft, continue, summarize, extract tasks, or generate images and videos directly into your notes.
+            </p>
+
+            <ul class="feature-list">
+              <li>
+                <span class="check-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>Multi-Provider Presets</strong> &mdash; Built-in support for OpenRouter, OpenAI, Anthropic (Claude), Google Gemini, Ollama (Local), and any custom OpenAI-compatible endpoint.
+                </div>
+              </li>
+              <li>
+                <span class="check-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>Text, Image &amp; Video Models</strong> &mdash; Dedicated image and video provider dropdowns with live OpenRouter model catalog refresh and optional separate media API keys.
+                </div>
+              </li>
+              <li>
+                <span class="check-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>Local-Only Credential Storage</strong> &mdash; Keys live in an owner-only <code>0600</code> file under <code>~/Library/Application Support/Biseo/credentials.json</code> &mdash; never written into your vault.
+                </div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="split-panel">
+            <div class="code-card">
+              <div class="code-card-header">
+                <div class="window-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <span class="code-card-title">Slash Commands (<code>/</code>) &amp; Command Palette (<code>⇧⌘P</code>)</span>
+              </div>
+              <div class="command-list">
+                <div class="command-row">
+                  <span class="command-trigger">/h1</span>
+                  <span class="command-desc">Insert heading, bold, italic, code, or Markdown table</span>
+                </div>
+                <div class="command-row">
+                  <span class="command-trigger">/url</span>
+                  <span class="command-desc">Insert external <code>[text](url)</code> link with Easy Mode round-trip</span>
+                </div>
+                <div class="command-row">
+                  <span class="command-trigger">/image</span>
+                  <span class="command-desc">Pick a local image or generate one into <code>attachments/</code></span>
+                </div>
+                <div class="command-row">
+                  <span class="command-trigger">⌘K</span>
+                  <span class="command-desc">Ask AI to draft, summarize, or extract Markdown tasks</span>
+                </div>
+                <div class="command-row">
+                  <span class="command-trigger">⇧⌘P</span>
+                  <span class="command-desc">Run workspace actions from built-in &amp; Swift <code>BiseoPlugin</code> modules</span>
+                </div>
+              </div>
+              <div class="code-card-footer">
+                <span>Extensible via <code>BiseoPlugin</code> in <code>BiseoCore</code></span>
+                <a href="https://github.com/knightlightdigital/Biseo/blob/main/PLUGINS.md" target="_blank" rel="noopener noreferrer">Read PLUGINS.md &rarr;</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CSS Themes Interactive Showcase -->
+    <section class="section" id="themes">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-eyebrow">Standard CSS Theming</p>
+          <h2 class="section-title">17+ built-in palettes, or write your own in plain CSS.</h2>
+          <p class="section-desc">
+            Every theme is a standard <code>.css</code> file using <code>:root { --biseo-*: ...; }</code> variables. Follow macOS system appearance automatically, or drop your own stylesheet into <code>.biseo/themes/</code>.
+          </p>
+        </div>
+
+        <div class="theme-showcase">
+          <div class="theme-pills" role="radiogroup" aria-label="Preview Biseo built-in color schemes">
+            <button class="theme-pill is-active" type="button" role="radio" aria-checked="true" data-biseo-theme="hanji">
+              <span class="swatch" style="background:#FAF8F4; border-color:#C9AC86;"></span>
+              Biseo Hanji
+            </button>
+            <button class="theme-pill" type="button" role="radio" aria-checked="false" data-biseo-theme="sumi">
+              <span class="swatch" style="background:#1E1D1B; border-color:#C9AC86;"></span>
+              Biseo Sumi
+            </button>
+            <button class="theme-pill" type="button" role="radio" aria-checked="false" data-biseo-theme="catppuccin-mocha">
+              <span class="swatch" style="background:#1E1E2E; border-color:#CBA6F7;"></span>
+              Catppuccin Mocha
+            </button>
+            <button class="theme-pill" type="button" role="radio" aria-checked="false" data-biseo-theme="tokyo-night">
+              <span class="swatch" style="background:#1A1B26; border-color:#7AA2F7;"></span>
+              Tokyo Night
+            </button>
+            <button class="theme-pill" type="button" role="radio" aria-checked="false" data-biseo-theme="dracula">
+              <span class="swatch" style="background:#282A36; border-color:#BD93F9;"></span>
+              Dracula
+            </button>
+            <button class="theme-pill" type="button" role="radio" aria-checked="false" data-biseo-theme="ayu-mirage">
+              <span class="swatch" style="background:#1F2430; border-color:#FFCC66;"></span>
+              Ayu Mirage
+            </button>
+            <button class="theme-pill" type="button" role="radio" aria-checked="false" data-biseo-theme="matcha">
+              <span class="swatch" style="background:#1B221C; border-color:#84B57E;"></span>
+              Matcha
+            </button>
+            <button class="theme-pill" type="button" role="radio" aria-checked="false" data-biseo-theme="github-light">
+              <span class="swatch" style="background:#FFFFFF; border-color:#0969DA;"></span>
+              GitHub Light
+            </button>
+          </div>
+
+          <div class="theme-preview-window" id="theme-preview-window">
+            <div class="tp-sidebar">
+              <div class="tp-sidebar-title">Workspace</div>
+              <div class="tp-nav-item is-selected">All Notes <span>4</span></div>
+              <div class="tp-nav-item">Tasks <span>3</span></div>
+              <div class="tp-nav-item">Files <span>6</span></div>
+              <div class="tp-sidebar-title" style="margin-top:16px;">Tags</div>
+              <div class="tp-tag-row">
+                <span class="tp-tag">#guide</span>
+                <span class="tp-tag">#space</span>
+                <span class="tp-tag">#setup</span>
+              </div>
+            </div>
+            <div class="tp-editor">
+              <div class="tp-editor-meta">
+                <span id="tp-theme-name">Biseo Hanji</span>
+                <span class="tp-mode-badge">Easy Mode</span>
+              </div>
+              <h4>Morning Reflection</h4>
+              <p>
+                Notes stay plain Markdown in <code>~/Documents/Biseo</code>. Link directly to <span class="tp-link">[[Project Ideas]]</span> or capture a quick task right in the flow of writing.
+              </p>
+              <div class="tp-task">
+                <span class="tp-checkbox" aria-hidden="true"></span>
+                <span>Import existing Markdown folder via <code>⇧⌘I</code></span>
+                <span class="tp-tag">#setup</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="theme-footnote">
+            <span>Includes Catppuccin (Latte, Frappé, Macchiato, Mocha), Tokyo Night, Dracula, Ayu, Dainty, GitHub, Atom One Dark, Houston, Night Owl, and Matcha.</span>
+            <a href="https://github.com/knightlightdigital/Biseo/blob/main/THEMES.md" target="_blank" rel="noopener noreferrer">Theme CSS Reference &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ Section -->
+    <section class="section section-muted" id="faq">
+      <div class="container container-narrow">
+        <div class="section-header">
+          <p class="section-eyebrow">Questions &amp; Answers</p>
+          <h2 class="section-title">Clear, honest details before you install.</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Is Biseo ready for production use?</summary>
+            <p>
+              Biseo is currently <strong>alpha software</strong> under active development. Features, configuration formats, and plugin APIs may change without notice, and bugs may occur. It is provided &ldquo;as is&rdquo; with no warranty or service agreement &mdash; please keep regular backups of your vault.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Where are my notes, tasks, and files stored?</summary>
+            <p>
+              Everything lives locally inside your vault folder (default <code>~/Documents/Biseo</code>) as standard <code>.md</code> files, with embedded images in <code>attachments/</code> and vault documents in <code>files/</code>. You can open, edit, or back up your files with any Markdown editor or sync tool.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Do I have to use the AI features?</summary>
+            <p>
+              No. Biseo works completely offline as a pure Markdown note, task, and file manager. The <strong>Ask AI</strong> button, AI slash commands, and AI Command Palette actions stay hidden unless you configure an API key in Settings.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>How are my AI API keys stored?</summary>
+            <p>
+              Your keys are saved locally in an owner-only (<code>0600</code>) file at <code>~/Library/Application Support/Biseo/credentials.json</code> and are never written to your Markdown vault. You can also connect a local Ollama instance with no external cloud provider.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>Can I build Biseo from source or contribute?</summary>
+            <p>
+              Yes! Clone the repository and run <code>./scripts/build-app.sh</code> with Xcode installed to build a standalone <code>dist/Biseo.app</code> bundle. Pull requests for bug fixes, CSS themes, and plugins are welcome &mdash; see <code>CONTRIBUTING.md</code> on GitHub.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>What license does Biseo use?</summary>
+            <p>
+              Biseo is source-available under the <strong>PolyForm Noncommercial License 1.0.0</strong> (<code>PolyForm-Noncommercial-1.0.0</code>). You are free to use, modify, and share it for personal, educational, and non-commercial purposes; commercial use is prohibited.
+            </p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA & Alpha Notice -->
+    <section class="section">
+      <div class="container">
+        <div class="cta-banner">
+          <div class="cta-content">
+            <img class="cta-icon" src="assets/biseo_icon.png" alt="Biseo icon" width="52" height="52">
+            <h2>Ready for a calmer macOS workspace?</h2>
+            <p>
+              Download the latest universal macOS release or build directly from source.
+            </p>
+
+            <div class="hero-ctas">
+              <a class="btn btn-primary btn-lg" href="https://github.com/knightlightdigital/Biseo/releases/latest" target="_blank" rel="noopener noreferrer">
+                Download Biseo v0.2.5
+              </a>
+              <a class="btn btn-outline btn-lg" href="https://github.com/knightlightdigital/Biseo/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">
+                View Changelog
+              </a>
+            </div>
+
+            <div class="build-snippet" aria-label="Build from source command">
+              <code id="build-cmd">git clone https://github.com/knightlightdigital/Biseo.git &amp;&amp; cd Biseo &amp;&amp; ./scripts/build-app.sh</code>
+              <button class="copy-btn" id="copy-build-cmd" type="button" aria-label="Copy build command">Copy</button>
+            </div>
+          </div>
+
+          <div class="alpha-notice" role="note">
+            <strong>Alpha Software Notice:</strong> Biseo is provided &ldquo;as is&rdquo;, without warranty of any kind, express or implied, and does not include any SLA, support obligation, or maintenance guarantee. Keep regular backups of your vault files.
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="#top">
+          <img class="brand-icon" src="assets/biseo_icon.png" alt="Biseo icon" width="24" height="24">
+          <span class="brand-name">Biseo</span>
+        </a>
+        <p class="footer-tagline">비서 &middot; Pronounced &ldquo;bee-suh&rdquo; &middot; Plain Markdown notes, tasks, and files for macOS.</p>
+      </div>
+
+      <div class="footer-links">
+        <a href="https://github.com/knightlightdigital/Biseo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/knightlightdigital/Biseo/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/knightlightdigital/Biseo/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+        <a href="https://github.com/knightlightdigital/Biseo/blob/main/THEMES.md" target="_blank" rel="noopener noreferrer">Themes</a>
+        <a href="https://github.com/knightlightdigital/Biseo/blob/main/PLUGINS.md" target="_blank" rel="noopener noreferrer">Plugins</a>
+        <a href="https://github.com/knightlightdigital/Biseo/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+        <a href="https://github.com/knightlightdigital/Biseo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+      </div>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>Copyright 2026 David Knighton (<a href="https://github.com/knightlightdigital/Biseo" target="_blank" rel="noopener noreferrer">github.com/knightlightdigital/Biseo</a>)</p>
+      <p>Licensed under PolyForm Noncommercial 1.0.0</p>
+    </div>
+  </footer>
+
+  <!-- Fullscreen Lightbox Modal -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Enlarged screenshot preview" hidden>
+    <div class="lightbox-backdrop" data-lightbox-close></div>
+    <div class="lightbox-content">
+      <button class="lightbox-close" type="button" data-lightbox-close aria-label="Close preview">&times;</button>
+      <img id="lightbox-img" src="" alt="">
+      <p id="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

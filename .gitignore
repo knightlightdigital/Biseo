@@ -2,4 +2,23 @@
 .swiftpm/
 build/
 dist/
+DerivedData/
+*.xcodeproj/xcuserdata/
+xcuserdata/
 .DS_Store
+
+# Local environment, secrets, and signing artifacts
+.env
+.env.*
+!.env.example
+credentials.json
+*.p12
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.dmg
+
+# Editor / IDE state
+.vscode/
+.idea/

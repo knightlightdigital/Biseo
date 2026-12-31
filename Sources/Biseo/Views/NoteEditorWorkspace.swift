@@ -1253,7 +1253,7 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
             if let storage = textView.textStorage,
                charIndex < storage.length,
                let rawURL = storage.attribute(.biseoExternalLinkURL, at: charIndex, effectiveRange: nil) as? String,
-               let url = URL(string: MarkdownRichTextConverter.normalizedExternalURLString(rawURL)) {
+               let url = MarkdownRichTextConverter.safeExternalURL(from: rawURL) {
                 NSWorkspace.shared.open(url)
                 return true
             }
@@ -1620,7 +1620,7 @@ private struct ProMarkdownEditorRepresentable: NSViewRepresentable {
             if let storage = textView.textStorage,
                charIndex < storage.length,
                let rawURL = storage.attribute(.biseoExternalLinkURL, at: charIndex, effectiveRange: nil) as? String,
-               let url = URL(string: MarkdownRichTextConverter.normalizedExternalURLString(rawURL)) {
+               let url = MarkdownRichTextConverter.safeExternalURL(from: rawURL) {
                 NSWorkspace.shared.open(url)
                 return true
             }

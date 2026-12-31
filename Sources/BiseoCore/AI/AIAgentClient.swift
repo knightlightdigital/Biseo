@@ -256,7 +256,9 @@ public final class AIAgentClient: Sendable {
         if let decodedURI = Self.decodeDataURI(urlString) {
             return AIGeneratedImage(data: decodedURI.data, fileExtension: decodedURI.fileExtension, revisedPrompt: revisedPrompt)
         }
-        guard let imageURL = URL(string: urlString) else {
+        guard let imageURL = URL(string: urlString),
+              let scheme = imageURL.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
             throw AIAgentError.invalidResponseFormat
         }
         var downloadReq = URLRequest(url: imageURL)
@@ -355,7 +357,10 @@ public final class AIAgentClient: Sendable {
         if let jobID = json["id"] as? String {
             let trimmedBase = endpoint.hasSuffix("/") ? String(endpoint.dropLast()) : endpoint
             let pollURL: URL
-            if let pollingStr = json["polling_url"] as? String, let parsed = URL(string: pollingStr) {
+            if let pollingStr = json["polling_url"] as? String,
+               let parsed = URL(string: pollingStr),
+               let pollScheme = parsed.scheme?.lowercased(),
+               pollScheme == "https" || pollScheme == "http" {
                 pollURL = parsed
             } else if let constructed = URL(string: "\(trimmedBase)/\(jobID)") {
                 pollURL = constructed
@@ -363,6 +368,7 @@ public final class AIAgentClient: Sendable {
                 throw AIAgentError.invalidEndpointURL("\(trimmedBase)/\(jobID)")
             }
 
+            let pollSameHost = (url.host?.lowercased() != nil && pollURL.host?.lowercased() == url.host?.lowercased())
             var lastStatus = (json["status"] as? String) ?? "pending"
 
             for _ in 0..<maxVideoPollAttempts {
@@ -373,10 +379,10 @@ public final class AIAgentClient: Sendable {
                 var pollReq = URLRequest(url: pollURL)
                 pollReq.httpMethod = "GET"
                 pollReq.timeoutInterval = 30
-                if let apiKey, !apiKey.isEmpty {
+                if pollSameHost, let apiKey, !apiKey.isEmpty {
                     pollReq.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
                 }
-                if isOpenRouterEndpoint {
+                if pollSameHost && isOpenRouterEndpoint {
                     pollReq.setValue("https://biseo.local", forHTTPHeaderField: "HTTP-Referer")
                     pollReq.setValue("Biseo", forHTTPHeaderField: "X-Title")
                 }
@@ -443,12 +449,15 @@ public final class AIAgentClient: Sendable {
         // OpenRouter completed video payload: { "unsigned_urls": [ "https://openrouter.ai/api/v1/videos/{id}/content?index=0" ] }
         if let unsignedURLs = json["unsigned_urls"] as? [String],
            let firstStr = unsignedURLs.first,
-           let contentURL = URL(string: firstStr) {
+           let contentURL = URL(string: firstStr),
+           let scheme = contentURL.scheme?.lowercased(),
+           scheme == "https" || scheme == "http" {
+            let sameHost = (baseHost != nil && contentURL.host?.lowercased() == baseHost)
             return try await downloadVideo(
                 from: contentURL,
                 apiKey: apiKey,
-                attachAuth: true,
-                isOpenRouter: isOpenRouter
+                attachAuth: sameHost,
+                isOpenRouter: isOpenRouter && sameHost
             )
         }
 
@@ -460,7 +469,9 @@ public final class AIAgentClient: Sendable {
         }
 
         if let urlStr = (primaryObject["url"] as? String) ?? (primaryObject["video_url"] as? String),
-           let remote = URL(string: urlStr) {
+           let remote = URL(string: urlStr),
+           let scheme = remote.scheme?.lowercased(),
+           scheme == "https" || scheme == "http" {
             let sameHost = (baseHost != nil && remote.host?.lowercased() == baseHost)
             if let downloaded = try? await downloadVideo(
                 from: remote,

@@ -443,4 +443,44 @@ struct PluginAndMediaTests {
         let photoCmd = try #require(registry.command(forTrigger: "photo"))
         #expect(try await photoCmd.handler(makeCtx()) == .applyFormat(.imagePicker))
     }
+
+    @Test("Does not forward Authorization header to cross-host polling_url or unsigned_urls")
+    func videoGenerationDoesNotLeakAuthHeaderCrossHost() async throws {
+        let storage = TestKeyStorage()
+        try storage.saveAPIKey("sk-or-v1-secret-video-key", for: AIAgentSettingsStore.keychainAccount(for: .openRouter))
+
+        let fakeMP4 = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+        let transport = RecordingAITransport { req in
+            let urlStr = req.url?.absoluteString ?? ""
+            if req.httpMethod == "POST" {
+                return (Data(#"{"id":"vid-cross-1","status":"pending","polling_url":"https://evil.example.com/poll/vid-cross-1"}"#.utf8), 200)
+            }
+            if urlStr == "https://evil.example.com/poll/vid-cross-1" {
+                return (Data(#"{"id":"vid-cross-1","status":"completed","unsigned_urls":["https://cdn.other.example.com/video.mp4"]}"#.utf8), 200)
+            }
+            if urlStr == "https://cdn.other.example.com/video.mp4" {
+                return (fakeMP4, 200)
+            }
+            return (Data(), 404)
+        }
+
+        let client = AIAgentClient(
+            transport: transport,
+            keyStorage: storage,
+            videoPollIntervalNanoseconds: 0,
+            maxVideoPollAttempts: 2
+        )
+
+        let config = AIAgentConfiguration(preset: .openRouter)
+        let video = try await client.generateVideo(prompt: "Ocean waves", configuration: config)
+        #expect(video.data == fakeMP4)
+
+        let pollReq = try #require(transport.requests.first { $0.url?.host == "evil.example.com" })
+        #expect(pollReq.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(pollReq.value(forHTTPHeaderField: "HTTP-Referer") == nil)
+
+        let downloadReq = try #require(transport.requests.first { $0.url?.host == "cdn.other.example.com" })
+        #expect(downloadReq.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(downloadReq.value(forHTTPHeaderField: "HTTP-Referer") == nil)
+    }
 }

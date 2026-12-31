@@ -303,4 +303,21 @@ struct BiseoCoreTests {
         #expect(disclaimer.body.contains("alpha software"))
         #expect(disclaimer.body.contains("https://github.com/knightlightdigital/Biseo/issues"))
     }
+
+    @Test("safeExternalURL allows http, https, and mailto while blocking unsafe schemes")
+    @MainActor
+    func safeExternalURLFiltersSchemes() {
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "https://example.com/docs")?.absoluteString == "https://example.com/docs")
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "http://example.com")?.absoluteString == "http://example.com")
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "example.com/path")?.absoluteString == "https://example.com/path")
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "mailto:support@example.com")?.absoluteString == "mailto:support@example.com")
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "support@example.com")?.absoluteString == "mailto:support@example.com")
+
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "file:///etc/passwd") == nil)
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "javascript:alert(1)") == nil)
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "data:text/html,<script>alert(1)</script>") == nil)
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "ssh://example.com") == nil)
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "tel:+15551234567") == nil)
+        #expect(MarkdownRichTextConverter.safeExternalURL(from: "   ") == nil)
+    }
 }

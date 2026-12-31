@@ -5,6 +5,19 @@ All notable changes to **Biseo** are documented in this file.
 > [!NOTE]
 > Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Breaking changes may occur between releases.
 
+## [0.2.4] - 2026-12-30
+
+### Security
+- Prevented forwarding AI provider `Authorization` and OpenRouter headers to cross-host `polling_url` and `unsigned_urls` responses in `AIAgentClient`, and enforced `http`/`https` scheme checks on downloaded media URLs.
+- Restricted clicked external Markdown links in Easy and Pro modes to `http`, `https`, and `mailto` schemes via `MarkdownRichTextConverter.safeExternalURL(from:)`.
+- Added an unprivileged `.github/workflows/ci.yml` PR test workflow (`permissions: contents: read`, no release secrets) and expanded `.gitignore` to exclude secrets, signing artifacts, and local IDE files.
+
+### Added
+- `CONTRIBUTING.md` and `SECURITY.md` for contributor pull requests and private vulnerability reporting.
+
+### Changed
+- Updated `README.md` to accurately document owner-only (`0600`) local credential storage with Keychain migration.
+
 ## [0.2.3] - 2026-12-30
 
 ### Added

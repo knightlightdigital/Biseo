@@ -11,7 +11,7 @@
 >
 > This software is provided **"as is"**, without warranty of any kind, express or implied, and **does not come with any service level agreement (SLA), support obligation, or maintenance guarantee**.
 
-A native macOS desktop assistant built with Swift, SwiftUI, and AppKit on top of plain, portable Markdown files.
+A native MacOS desktop note and task app built with Swift, SwiftUI, and AppKit on top of plain, portable Markdown files.
 
 ## Core Features
 
@@ -38,7 +38,7 @@ A native macOS desktop assistant built with Swift, SwiftUI, and AppKit on top of
    - Dedicated **Files** storage (`files/` inside the vault) with drag-and-drop import, subfolders, `#tag` assignment & filtering, file category filtering, and native macOS QuickLook preview.
 
 6. **BYOK AI Writing Agent (OpenRouter & Multi-Provider)**
-   - Configure your own API key in **Settings (`⌘,`) → AI Agent** (stored securely in macOS Keychain, never written to vault files).
+   - Configure your own API key in **Settings (`⌘,`) → AI Agent** (stored locally in an owner-only `0600` credentials file under `~/Library/Application Support/Biseo/credentials.json`, never written to vault files, with automatic migration from macOS Keychain).
    - Built-in presets for **OpenRouter** (default), **OpenAI**, **Anthropic (Claude)**, **Google Gemini**, **Ollama (Local)**, and any **Custom OpenAI-Compatible** endpoint.
    - Trigger from any note via the **Ask AI** button in the formatting bar or **`⌘K`** to draft, continue, summarize, or extract tasks and insert formatted Markdown directly into Easy or Pro mode.
 

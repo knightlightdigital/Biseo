@@ -57,6 +57,34 @@ public enum MarkdownRichTextConverter {
         return "https://\(trimmed)"
     }
 
+    /// Returns a validated external `URL` restricted to safe schemes (`http`, `https`, and `mailto`).
+    /// Blocks potentially unsafe schemes such as `file://`, `javascript:`, or custom app handlers.
+    public static func safeExternalURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        // Reject explicit non-allowlisted schemes like `javascript:...` or `data:...` before normalization.
+        if let colonIndex = trimmed.firstIndex(of: ":"), !trimmed[..<colonIndex].contains("/"), !trimmed[..<colonIndex].contains(".") {
+            let explicitScheme = trimmed[..<colonIndex].lowercased()
+            guard explicitScheme == "http" || explicitScheme == "https" || explicitScheme == "mailto" else {
+                return nil
+            }
+        }
+        let normalized = normalizedExternalURLString(trimmed)
+        guard let url = URL(string: normalized),
+              let scheme = url.scheme?.lowercased() else {
+            return nil
+        }
+        switch scheme {
+        case "http", "https":
+            guard let host = url.host, !host.isEmpty else { return nil }
+            return url
+        case "mailto":
+            return url
+        default:
+            return nil
+        }
+    }
+
     // MARK: - Markdown -> NSAttributedString (Easy Mode)
 
     public static func attributedString(

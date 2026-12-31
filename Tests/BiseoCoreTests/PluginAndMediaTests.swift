@@ -249,10 +249,34 @@ struct PluginAndMediaTests {
         """
         let decoded = try JSONDecoder().decode(AIAgentConfiguration.self, from: Data(legacyJSON.utf8))
         #expect(decoded.preset == .openRouter)
-        #expect(decoded.imageModel == AIProviderPreset.openRouter.defaultImageModel)
-        #expect(decoded.videoModel == AIAgentConfiguration.defaultVideoModel)
+        #expect(decoded.imageProvider == .openRouter)
+        #expect(decoded.videoProvider == .openRouter)
+        #expect(decoded.imageModel == AIMediaProviderPreset.openRouter.defaultModel(for: .image))
+        #expect(decoded.videoModel == AIMediaProviderPreset.openRouter.defaultModel(for: .video))
         #expect(decoded.resolvedImageEndpointURL == "https://openrouter.ai/api/v1/images/generations")
-        #expect(decoded.resolvedVideoEndpointURL == AIAgentConfiguration.fallbackVideoEndpointURL)
+        #expect(decoded.resolvedVideoEndpointURL == "https://openrouter.ai/api/v1/videos")
+    }
+
+    @Test("Fetches live OpenRouter image and video model catalogs")
+    func fetchesOpenRouterMediaModelCatalogs() async throws {
+        let storage = TestKeyStorage()
+        let transport = RecordingAITransport { req in
+            if req.url?.absoluteString == "https://openrouter.ai/api/v1/images/models" {
+                return (Data(#"{"data":[{"id":"black-forest-labs/flux.2-pro"},{"id":"google/gemini-2.5-flash-image"}]}"#.utf8), 200)
+            }
+            if req.url?.absoluteString == "https://openrouter.ai/api/v1/videos/models" {
+                return (Data(#"{"data":[{"id":"minimax/hailuo-3-max"},{"id":"bytedance/seedance-2.6"}]}"#.utf8), 200)
+            }
+            return (Data("{}".utf8), 404)
+        }
+        let client = AIAgentClient(transport: transport, keyStorage: storage)
+        let config = AIAgentConfiguration(preset: .openRouter)
+
+        let imgModels = try await client.fetchAvailableMediaModels(for: .image, configuration: config)
+        #expect(imgModels == ["black-forest-labs/flux.2-pro", "google/gemini-2.5-flash-image"])
+
+        let vidModels = try await client.fetchAvailableMediaModels(for: .video, configuration: config)
+        #expect(vidModels == ["bytedance/seedance-2.6", "minimax/hailuo-3-max"])
     }
 
     @Test("Routes OpenRouter image generation to OpenRouter endpoint with proper headers and model resolution")

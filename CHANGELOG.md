@@ -2,6 +2,15 @@
 
 All notable changes to **Biseo** are documented in this file.
 
+## [0.2.2] - 2026-12-30
+
+### Added
+- **Image Provider** and **Video Provider** dropdowns in **Settings → AI Agent** (OpenRouter, OpenAI, Google Gemini, Custom OpenAI-Compatible) with auto-populated endpoint URLs.
+- **Image Model** and **Video Model** dropdowns with curated defaults, `"Custom Model ID..."` support, and live catalog refresh from OpenRouter's `/api/v1/images/models` and `/api/v1/videos/models` endpoints.
+
+### Fixed
+- OpenRouter video generation now routes to `https://openrouter.ai/api/v1/videos` with OpenRouter headers and real OpenRouter video model defaults.
+
 ## [0.2.1] - 2026-12-30
 
 ### Added

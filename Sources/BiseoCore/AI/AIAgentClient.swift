@@ -306,8 +306,8 @@ public final class AIAgentClient: Sendable {
             throw AIAgentError.invalidEndpointURL(endpoint)
         }
 
-        let model = configuration.videoModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveModel = model.isEmpty ? AIAgentConfiguration.defaultVideoModel : model
+        let effectiveModel = configuration.resolvedVideoModel
+        let isOpenRouterEndpoint = url.host?.lowercased().contains("openrouter.ai") == true
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -315,6 +315,10 @@ public final class AIAgentClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let apiKey, !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        if isOpenRouterEndpoint {
+            request.setValue("https://biseo.local", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("Biseo", forHTTPHeaderField: "X-Title")
         }
 
         let payload: [String: Any] = [
@@ -417,6 +421,67 @@ public final class AIAgentClient: Sendable {
         }
 
         return Self.parseModelIDs(from: data)
+    }
+
+    /// Fetches available image or video models from the configured media provider's catalog endpoint
+    /// (e.g. OpenRouter's `/api/v1/images/models` and `/api/v1/videos/models`).
+    /// Falls back gracefully to the provider preset's `suggestedModels(for:)` when unavailable.
+    public func fetchAvailableMediaModels(
+        for capability: AIMediaCapability,
+        configuration: AIAgentConfiguration,
+        apiKeyOverride: String? = nil
+    ) async throws -> [String] {
+        let provider = (capability == .image) ? configuration.imageProvider : configuration.videoProvider
+        guard let modelsURL = Self.mediaModelsEndpointURL(for: configuration, capability: capability) else {
+            return provider.suggestedModels(for: capability)
+        }
+
+        let apiKey: String?
+        if let apiKeyOverride, !apiKeyOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            apiKey = apiKeyOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            apiKey = try? resolveAPIKey(for: configuration, capability: capability, override: nil)
+        }
+
+        var request = URLRequest(url: modelsURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        if modelsURL.host?.lowercased().contains("openrouter.ai") == true {
+            request.setValue("https://biseo.local", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("Biseo", forHTTPHeaderField: "X-Title")
+        }
+
+        let (data, httpResponse) = try await transport.send(request)
+        guard (200...299).contains(httpResponse.statusCode) else {
+            let message = Self.extractErrorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode)
+            throw AIAgentError.httpError(statusCode: httpResponse.statusCode, message: message)
+        }
+
+        let parsed = Self.parseModelIDs(from: data)
+        return parsed.isEmpty ? provider.suggestedModels(for: capability) : parsed
+    }
+
+    public static func mediaModelsEndpointURL(
+        for configuration: AIAgentConfiguration,
+        capability: AIMediaCapability
+    ) -> URL? {
+        let endpoint = (capability == .image)
+            ? configuration.resolvedImageEndpointURL
+            : configuration.resolvedVideoEndpointURL
+        let lower = endpoint.lowercased()
+
+        if lower.contains("openrouter.ai") {
+            switch capability {
+            case .image:
+                return URL(string: "https://openrouter.ai/api/v1/images/models")
+            case .video:
+                return URL(string: "https://openrouter.ai/api/v1/videos/models")
+            }
+        }
+        return nil
     }
 
     public static func modelsEndpointURL(for configuration: AIAgentConfiguration) -> URL? {

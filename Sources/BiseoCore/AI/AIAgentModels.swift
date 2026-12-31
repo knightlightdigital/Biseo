@@ -68,9 +68,19 @@ public enum AIProviderPreset: String, Codable, CaseIterable, Identifiable, Senda
 
     public var defaultImageModel: String {
         switch self {
-        case .openRouter: return "openai/gpt-image-1"
+        case .openRouter: return AIMediaProviderPreset.openRouter.defaultModel(for: .image)
         case .openAI, .anthropic, .googleGemini, .ollama, .custom:
             return AIAgentConfiguration.defaultImageModel
+        }
+    }
+
+    public var defaultMediaProvider: AIMediaProviderPreset {
+        switch self {
+        case .openRouter: return .openRouter
+        case .openAI: return .openAI
+        case .googleGemini: return .googleGemini
+        case .anthropic, .ollama: return .openAI
+        case .custom: return .custom
         }
     }
 
@@ -142,6 +152,99 @@ public enum AIMediaCapability: String, Codable, CaseIterable, Identifiable, Send
     }
 }
 
+/// Built-in provider presets for Image and Video generation, mirroring `AIProviderPreset`.
+public enum AIMediaProviderPreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case openRouter
+    case openAI
+    case googleGemini
+    case custom
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .openRouter: return "OpenRouter"
+        case .openAI: return "OpenAI"
+        case .googleGemini: return "Google Gemini"
+        case .custom: return "Custom OpenAI-Compatible"
+        }
+    }
+
+    public func defaultEndpointURL(for capability: AIMediaCapability) -> String {
+        switch (self, capability) {
+        case (.openRouter, .image): return "https://openrouter.ai/api/v1/images/generations"
+        case (.openRouter, .video): return "https://openrouter.ai/api/v1/videos"
+        case (.openAI, .image): return "https://api.openai.com/v1/images/generations"
+        case (.openAI, .video): return "https://api.openai.com/v1/videos"
+        case (.googleGemini, .image): return "https://generativelanguage.googleapis.com/v1beta/openai/images/generations"
+        case (.googleGemini, .video): return "https://generativelanguage.googleapis.com/v1beta/openai/videos"
+        case (.custom, .image): return "https://api.example.com/v1/images/generations"
+        case (.custom, .video): return "https://api.example.com/v1/videos"
+        }
+    }
+
+    public func defaultModel(for capability: AIMediaCapability) -> String {
+        switch (self, capability) {
+        case (.openRouter, .image): return "black-forest-labs/flux.2-pro"
+        case (.openRouter, .video): return "minimax/hailuo-3-max"
+        case (.openAI, .image): return "gpt-image-1"
+        case (.openAI, .video): return "sora-2"
+        case (.googleGemini, .image): return "imagen-3.0-generate-002"
+        case (.googleGemini, .video): return "veo-2.0-generate-001"
+        case (.custom, .image): return "gpt-image-1"
+        case (.custom, .video): return "sora-2"
+        }
+    }
+
+    public func suggestedModels(for capability: AIMediaCapability) -> [String] {
+        switch (self, capability) {
+        case (.openRouter, .image):
+            return [
+                "black-forest-labs/flux.2-pro",
+                "black-forest-labs/flux.2-flex",
+                "google/gemini-2.5-flash-image",
+                "openai/gpt-image-2",
+                "bytedance-seed/seedream-4.5"
+            ]
+        case (.openRouter, .video):
+            return [
+                "minimax/hailuo-3-max",
+                "bytedance/seedance-2.6",
+                "bytedance/seedance-2.6-flash",
+                "alibaba/wan-3.0",
+                "x-ai/grok-imagine-video-1.5-lite"
+            ]
+        case (.openAI, .image):
+            return ["gpt-image-1", "dall-e-3", "dall-e-2"]
+        case (.openAI, .video):
+            return ["sora-2"]
+        case (.googleGemini, .image):
+            return ["imagen-3.0-generate-002"]
+        case (.googleGemini, .video):
+            return ["veo-2.0-generate-001"]
+        case (.custom, _):
+            return []
+        }
+    }
+
+    public static func inferred(fromEndpointURL endpointURL: String, fallbackPreset: AIProviderPreset) -> AIMediaProviderPreset {
+        let lower = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.isEmpty {
+            return fallbackPreset.defaultMediaProvider
+        }
+        if lower.contains("openrouter.ai") {
+            return .openRouter
+        }
+        if lower.contains("api.openai.com") {
+            return .openAI
+        }
+        if lower.contains("generativelanguage.googleapis.com") {
+            return .googleGemini
+        }
+        return .custom
+    }
+}
+
 /// Non-secret configuration for an AI agent profile.
 /// API keys are stored separately via `APIKeyStorage`.
 public struct AIAgentConfiguration: Codable, Equatable, Sendable {
@@ -151,9 +254,11 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
     public var wireFormat: AIWireFormat
     public var systemPrompt: String
 
-    // Optional media generation overrides (blank endpoint derives a sensible default)
+    // Optional media generation overrides (provider dropdown + endpoint + model)
+    public var imageProvider: AIMediaProviderPreset
     public var imageEndpointURL: String
     public var imageModel: String
+    public var videoProvider: AIMediaProviderPreset
     public var videoEndpointURL: String
     public var videoModel: String
 
@@ -174,20 +279,26 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         model: String? = nil,
         wireFormat: AIWireFormat? = nil,
         systemPrompt: String = AIAgentConfiguration.defaultSystemPrompt,
+        imageProvider: AIMediaProviderPreset? = nil,
         imageEndpointURL: String = "",
         imageModel: String? = nil,
+        videoProvider: AIMediaProviderPreset? = nil,
         videoEndpointURL: String = "",
-        videoModel: String = AIAgentConfiguration.defaultVideoModel
+        videoModel: String? = nil
     ) {
         self.preset = preset
         self.endpointURL = endpointURL ?? preset.defaultEndpointURL
         self.model = model ?? preset.defaultModel
         self.wireFormat = wireFormat ?? preset.wireFormat
         self.systemPrompt = systemPrompt
+        let resolvedImageProvider = imageProvider ?? AIMediaProviderPreset.inferred(fromEndpointURL: imageEndpointURL, fallbackPreset: preset)
+        let resolvedVideoProvider = videoProvider ?? AIMediaProviderPreset.inferred(fromEndpointURL: videoEndpointURL, fallbackPreset: preset)
+        self.imageProvider = resolvedImageProvider
         self.imageEndpointURL = imageEndpointURL
-        self.imageModel = imageModel ?? preset.defaultImageModel
+        self.imageModel = imageModel ?? resolvedImageProvider.defaultModel(for: .image)
+        self.videoProvider = resolvedVideoProvider
         self.videoEndpointURL = videoEndpointURL
-        self.videoModel = videoModel
+        self.videoModel = videoModel ?? resolvedVideoProvider.defaultModel(for: .video)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -196,8 +307,10 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         case model
         case wireFormat
         case systemPrompt
+        case imageProvider
         case imageEndpointURL
         case imageModel
+        case videoProvider
         case videoEndpointURL
         case videoModel
     }
@@ -210,37 +323,84 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         self.model = try container.decodeIfPresent(String.self, forKey: .model) ?? preset.defaultModel
         self.wireFormat = try container.decodeIfPresent(AIWireFormat.self, forKey: .wireFormat) ?? preset.wireFormat
         self.systemPrompt = try container.decodeIfPresent(String.self, forKey: .systemPrompt) ?? Self.defaultSystemPrompt
-        self.imageEndpointURL = try container.decodeIfPresent(String.self, forKey: .imageEndpointURL) ?? ""
-        self.imageModel = try container.decodeIfPresent(String.self, forKey: .imageModel) ?? preset.defaultImageModel
-        self.videoEndpointURL = try container.decodeIfPresent(String.self, forKey: .videoEndpointURL) ?? ""
-        self.videoModel = try container.decodeIfPresent(String.self, forKey: .videoModel) ?? Self.defaultVideoModel
+
+        let decodedImageEndpoint = try container.decodeIfPresent(String.self, forKey: .imageEndpointURL) ?? ""
+        let decodedImageProvider = try container.decodeIfPresent(AIMediaProviderPreset.self, forKey: .imageProvider)
+            ?? AIMediaProviderPreset.inferred(fromEndpointURL: decodedImageEndpoint, fallbackPreset: preset)
+        self.imageProvider = decodedImageProvider
+        self.imageEndpointURL = decodedImageEndpoint
+        self.imageModel = try container.decodeIfPresent(String.self, forKey: .imageModel) ?? decodedImageProvider.defaultModel(for: .image)
+
+        let decodedVideoEndpoint = try container.decodeIfPresent(String.self, forKey: .videoEndpointURL) ?? ""
+        let decodedVideoProvider = try container.decodeIfPresent(AIMediaProviderPreset.self, forKey: .videoProvider)
+            ?? AIMediaProviderPreset.inferred(fromEndpointURL: decodedVideoEndpoint, fallbackPreset: preset)
+        self.videoProvider = decodedVideoProvider
+        self.videoEndpointURL = decodedVideoEndpoint
+        self.videoModel = try container.decodeIfPresent(String.self, forKey: .videoModel) ?? decodedVideoProvider.defaultModel(for: .video)
     }
 
     public mutating func applyPreset(_ newPreset: AIProviderPreset) {
-        let previousDefaultImageModel = self.preset.defaultImageModel
+        let previousMediaProvider = self.preset.defaultMediaProvider
+        let previousDefaultImageModel = self.imageProvider.defaultModel(for: .image)
+        let previousDefaultVideoModel = self.videoProvider.defaultModel(for: .video)
+
         self.preset = newPreset
         self.endpointURL = newPreset.defaultEndpointURL
         self.model = newPreset.defaultModel
         self.wireFormat = newPreset.wireFormat
-        let trimmedImageModel = self.imageModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedImageModel.isEmpty || trimmedImageModel == previousDefaultImageModel || trimmedImageModel == Self.defaultImageModel {
-            self.imageModel = newPreset.defaultImageModel
+
+        if self.imageProvider == previousMediaProvider {
+            let newMediaProvider = newPreset.defaultMediaProvider
+            self.imageProvider = newMediaProvider
+            if self.imageEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                self.imageEndpointURL == previousMediaProvider.defaultEndpointURL(for: .image) {
+                self.imageEndpointURL = newMediaProvider.defaultEndpointURL(for: .image)
+            }
+            let trimmedImg = self.imageModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedImg.isEmpty || trimmedImg == previousDefaultImageModel || trimmedImg == Self.defaultImageModel {
+                self.imageModel = newMediaProvider.defaultModel(for: .image)
+            }
+        }
+        if self.videoProvider == previousMediaProvider {
+            let newMediaProvider = newPreset.defaultMediaProvider
+            self.videoProvider = newMediaProvider
+            if self.videoEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                self.videoEndpointURL == previousMediaProvider.defaultEndpointURL(for: .video) {
+                self.videoEndpointURL = newMediaProvider.defaultEndpointURL(for: .video)
+            }
+            let trimmedVid = self.videoModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedVid.isEmpty || trimmedVid == previousDefaultVideoModel || trimmedVid == Self.defaultVideoModel {
+                self.videoModel = newMediaProvider.defaultModel(for: .video)
+            }
         }
     }
 
+    public mutating func applyImageProvider(_ newProvider: AIMediaProviderPreset) {
+        self.imageProvider = newProvider
+        self.imageEndpointURL = newProvider.defaultEndpointURL(for: .image)
+        self.imageModel = newProvider.defaultModel(for: .image)
+    }
+
+    public mutating func applyVideoProvider(_ newProvider: AIMediaProviderPreset) {
+        self.videoProvider = newProvider
+        self.videoEndpointURL = newProvider.defaultEndpointURL(for: .video)
+        self.videoModel = newProvider.defaultModel(for: .video)
+    }
+
     /// Resolves the image generation endpoint, using the explicit override if set,
-    /// deriving from an OpenAI-compatible chat endpoint (including OpenRouter) if applicable,
-    /// or falling back to OpenAI Images API.
+    /// otherwise the selected `imageProvider`'s endpoint (or deriving from a custom chat endpoint).
     public var resolvedImageEndpointURL: String {
         let custom = imageEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty {
             return custom
         }
-        let base = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if (preset == .openRouter || preset == .openAI || preset == .custom), base.hasSuffix("/chat/completions") {
-            return String(base.dropLast("/chat/completions".count)) + "/images/generations"
+        if imageProvider == .custom {
+            let base = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if base.hasSuffix("/chat/completions") {
+                return String(base.dropLast("/chat/completions".count)) + "/images/generations"
+            }
         }
-        return Self.fallbackImageEndpointURL
+        return imageProvider.defaultEndpointURL(for: .image)
     }
 
     /// Resolves the effective image model ID, qualifying bare OpenAI defaults with `openai/`
@@ -249,7 +409,7 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
         let trimmed = imageModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let isOpenRouterEndpoint = resolvedImageEndpointURL.lowercased().contains("openrouter.ai")
         if trimmed.isEmpty {
-            return isOpenRouterEndpoint ? AIProviderPreset.openRouter.defaultImageModel : Self.defaultImageModel
+            return imageProvider.defaultModel(for: .image)
         }
         if isOpenRouterEndpoint && !trimmed.contains("/") && (trimmed == Self.defaultImageModel || trimmed.hasPrefix("dall-e-")) {
             return "openai/\(trimmed)"
@@ -258,17 +418,28 @@ public struct AIAgentConfiguration: Codable, Equatable, Sendable {
     }
 
     /// Resolves the video generation endpoint, using the explicit override if set,
-    /// deriving from an OpenAI-compatible chat endpoint if applicable, or falling back to OpenAI Videos API.
+    /// otherwise the selected `videoProvider`'s endpoint (or deriving from a custom chat endpoint).
     public var resolvedVideoEndpointURL: String {
         let custom = videoEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty {
             return custom
         }
-        let base = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if (preset == .openAI || preset == .custom), base.hasSuffix("/chat/completions") {
-            return String(base.dropLast("/chat/completions".count)) + "/videos"
+        if videoProvider == .custom {
+            let base = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if base.hasSuffix("/chat/completions") {
+                return String(base.dropLast("/chat/completions".count)) + "/videos"
+            }
         }
-        return Self.fallbackVideoEndpointURL
+        return videoProvider.defaultEndpointURL(for: .video)
+    }
+
+    /// Resolves the effective video model ID.
+    public var resolvedVideoModel: String {
+        let trimmed = videoModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return videoProvider.defaultModel(for: .video)
+        }
+        return trimmed
     }
 }
 

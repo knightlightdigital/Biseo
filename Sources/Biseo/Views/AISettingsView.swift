@@ -15,13 +15,21 @@ struct AISettingsView: View {
     @State private var isLoadingModels: Bool = false
     @State private var useCustomModelInput: Bool = false
 
-    // Optional Image & Video Generation API keys
+    // Optional Image & Video Generation API keys & live model lists
     @State private var imageAPIKeyDraft: String = ""
     @State private var hasStoredImageKey: Bool = false
     @State private var showImageKeyPlaintext: Bool = false
+    @State private var fetchedImageModels: [String] = []
+    @State private var isLoadingImageModels: Bool = false
+    @State private var useCustomImageModelInput: Bool = false
+
     @State private var videoAPIKeyDraft: String = ""
     @State private var hasStoredVideoKey: Bool = false
     @State private var showVideoKeyPlaintext: Bool = false
+    @State private var fetchedVideoModels: [String] = []
+    @State private var isLoadingVideoModels: Bool = false
+    @State private var useCustomVideoModelInput: Bool = false
+
     @State private var mediaStatusMessage: String?
 
     private static let customModelSentinel = "__biseo_custom_model__"
@@ -45,6 +53,38 @@ struct AISettingsView: View {
         return result
     }
 
+    private var availableImageModels: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        let current = appState.aiConfiguration.imageModel.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        for model in appState.aiConfiguration.imageProvider.suggestedModels(for: .image) + fetchedImageModels {
+            if !model.isEmpty && seen.insert(model).inserted {
+                result.append(model)
+            }
+        }
+        if !current.isEmpty && !useCustomImageModelInput && seen.insert(current).inserted {
+            result.insert(current, at: 0)
+        }
+        return result
+    }
+
+    private var availableVideoModels: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        let current = appState.aiConfiguration.videoModel.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        for model in appState.aiConfiguration.videoProvider.suggestedModels(for: .video) + fetchedVideoModels {
+            if !model.isEmpty && seen.insert(model).inserted {
+                result.append(model)
+            }
+        }
+        if !current.isEmpty && !useCustomVideoModelInput && seen.insert(current).inserted {
+            result.insert(current, at: 0)
+        }
+        return result
+    }
+
     var body: some View {
         Form {
             Section("Provider & Model") {
@@ -55,9 +95,15 @@ struct AISettingsView: View {
                         appState.saveAIConfiguration()
                         loadStoredKeyForCurrentPreset()
                         fetchedModels = []
+                        fetchedImageModels = []
+                        fetchedVideoModels = []
                         useCustomModelInput = (newPreset == .custom)
+                        useCustomImageModelInput = (appState.aiConfiguration.imageProvider == .custom)
+                        useCustomVideoModelInput = (appState.aiConfiguration.videoProvider == .custom)
                         statusMessage = nil
                         loadAvailableModels()
+                        loadAvailableMediaModels(for: .image)
+                        loadAvailableMediaModels(for: .video)
                     }
                 )) {
                     ForEach(AIProviderPreset.allCases) { preset in
@@ -213,6 +259,81 @@ struct AISettingsView: View {
             }
 
             Section("Image Generation (Optional)") {
+                Picker("Image Provider", selection: Binding(
+                    get: { appState.aiConfiguration.imageProvider },
+                    set: { newProvider in
+                        appState.aiConfiguration.applyImageProvider(newProvider)
+                        appState.saveAIConfiguration()
+                        fetchedImageModels = []
+                        useCustomImageModelInput = (newProvider == .custom)
+                        loadAvailableMediaModels(for: .image)
+                    }
+                )) {
+                    ForEach(AIMediaProviderPreset.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+
+                TextField("Image Endpoint URL", text: Binding(
+                    get: {
+                        let stored = appState.aiConfiguration.imageEndpointURL
+                        return stored.isEmpty ? appState.aiConfiguration.resolvedImageEndpointURL : stored
+                    },
+                    set: {
+                        appState.aiConfiguration.imageEndpointURL = $0
+                        appState.saveAIConfiguration()
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 8) {
+                    Picker("Image Model", selection: Binding(
+                        get: {
+                            useCustomImageModelInput ? Self.customModelSentinel : appState.aiConfiguration.imageModel
+                        },
+                        set: { selection in
+                            if selection == Self.customModelSentinel {
+                                useCustomImageModelInput = true
+                            } else {
+                                useCustomImageModelInput = false
+                                appState.aiConfiguration.imageModel = selection
+                                appState.saveAIConfiguration()
+                            }
+                        }
+                    )) {
+                        ForEach(availableImageModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                        Divider()
+                        Text("Custom Model ID...").tag(Self.customModelSentinel)
+                    }
+
+                    Button {
+                        loadAvailableMediaModels(for: .image)
+                    } label: {
+                        if isLoadingImageModels {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isLoadingImageModels)
+                    .help("Refresh available image models from \(appState.aiConfiguration.imageProvider.displayName)")
+                }
+
+                if useCustomImageModelInput {
+                    TextField("Custom Image Model ID", text: Binding(
+                        get: { appState.aiConfiguration.imageModel },
+                        set: {
+                            appState.aiConfiguration.imageModel = $0
+                            appState.saveAIConfiguration()
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                }
+
                 HStack(spacing: 8) {
                     if showImageKeyPlaintext {
                         TextField(AIMediaCapability.image.apiKeyPlaceholder, text: $imageAPIKeyDraft)
@@ -251,32 +372,84 @@ struct AISettingsView: View {
                         .font(.caption)
                         .foregroundStyle(hasStoredImageKey ? .green : .secondary)
                 }
+            }
 
-                TextField(
-                    appState.aiConfiguration.preset == .openRouter
-                        ? "Image Model (e.g. openai/gpt-image-1, black-forest-labs/flux.2-pro)"
-                        : "Image Model (e.g. gpt-image-1, dall-e-3)",
-                    text: Binding(
-                        get: { appState.aiConfiguration.imageModel },
-                        set: {
-                            appState.aiConfiguration.imageModel = $0
-                            appState.saveAIConfiguration()
-                        }
-                    )
-                )
-                .textFieldStyle(.roundedBorder)
+            Section("Video Generation (Optional)") {
+                Picker("Video Provider", selection: Binding(
+                    get: { appState.aiConfiguration.videoProvider },
+                    set: { newProvider in
+                        appState.aiConfiguration.applyVideoProvider(newProvider)
+                        appState.saveAIConfiguration()
+                        fetchedVideoModels = []
+                        useCustomVideoModelInput = (newProvider == .custom)
+                        loadAvailableMediaModels(for: .video)
+                    }
+                )) {
+                    ForEach(AIMediaProviderPreset.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
 
-                TextField("Image Endpoint URL (optional, defaults to \(appState.aiConfiguration.resolvedImageEndpointURL))", text: Binding(
-                    get: { appState.aiConfiguration.imageEndpointURL },
+                TextField("Video Endpoint URL", text: Binding(
+                    get: {
+                        let stored = appState.aiConfiguration.videoEndpointURL
+                        return stored.isEmpty ? appState.aiConfiguration.resolvedVideoEndpointURL : stored
+                    },
                     set: {
-                        appState.aiConfiguration.imageEndpointURL = $0
+                        appState.aiConfiguration.videoEndpointURL = $0
                         appState.saveAIConfiguration()
                     }
                 ))
                 .textFieldStyle(.roundedBorder)
-            }
 
-            Section("Video Generation (Optional)") {
+                HStack(spacing: 8) {
+                    Picker("Video Model", selection: Binding(
+                        get: {
+                            useCustomVideoModelInput ? Self.customModelSentinel : appState.aiConfiguration.videoModel
+                        },
+                        set: { selection in
+                            if selection == Self.customModelSentinel {
+                                useCustomVideoModelInput = true
+                            } else {
+                                useCustomVideoModelInput = false
+                                appState.aiConfiguration.videoModel = selection
+                                appState.saveAIConfiguration()
+                            }
+                        }
+                    )) {
+                        ForEach(availableVideoModels, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                        Divider()
+                        Text("Custom Model ID...").tag(Self.customModelSentinel)
+                    }
+
+                    Button {
+                        loadAvailableMediaModels(for: .video)
+                    } label: {
+                        if isLoadingVideoModels {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isLoadingVideoModels)
+                    .help("Refresh available video models from \(appState.aiConfiguration.videoProvider.displayName)")
+                }
+
+                if useCustomVideoModelInput {
+                    TextField("Custom Video Model ID", text: Binding(
+                        get: { appState.aiConfiguration.videoModel },
+                        set: {
+                            appState.aiConfiguration.videoModel = $0
+                            appState.saveAIConfiguration()
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                }
+
                 HStack(spacing: 8) {
                     if showVideoKeyPlaintext {
                         TextField(AIMediaCapability.video.apiKeyPlaceholder, text: $videoAPIKeyDraft)
@@ -316,24 +489,6 @@ struct AISettingsView: View {
                         .foregroundStyle(hasStoredVideoKey ? .green : .secondary)
                 }
 
-                TextField("Video Model (e.g. sora-2)", text: Binding(
-                    get: { appState.aiConfiguration.videoModel },
-                    set: {
-                        appState.aiConfiguration.videoModel = $0
-                        appState.saveAIConfiguration()
-                    }
-                ))
-                .textFieldStyle(.roundedBorder)
-
-                TextField("Video Endpoint URL (optional, defaults to \(appState.aiConfiguration.resolvedVideoEndpointURL))", text: Binding(
-                    get: { appState.aiConfiguration.videoEndpointURL },
-                    set: {
-                        appState.aiConfiguration.videoEndpointURL = $0
-                        appState.saveAIConfiguration()
-                    }
-                ))
-                .textFieldStyle(.roundedBorder)
-
                 if let mediaStatusMessage {
                     Text(mediaStatusMessage)
                         .font(.caption)
@@ -369,7 +524,11 @@ struct AISettingsView: View {
             loadStoredKeyForCurrentPreset()
             loadStoredMediaKeys()
             useCustomModelInput = (appState.aiConfiguration.preset == .custom && availableModels.isEmpty)
+            useCustomImageModelInput = (appState.aiConfiguration.imageProvider == .custom && availableImageModels.isEmpty)
+            useCustomVideoModelInput = (appState.aiConfiguration.videoProvider == .custom && availableVideoModels.isEmpty)
             loadAvailableModels()
+            loadAvailableMediaModels(for: .image)
+            loadAvailableMediaModels(for: .video)
         }
         .onDisappear {
             let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -470,6 +629,49 @@ struct AISettingsView: View {
                 // Keep preset fallback models silently if offline or key not yet saved
                 await MainActor.run {
                     isLoadingModels = false
+                }
+            }
+        }
+    }
+
+    private func loadAvailableMediaModels(for capability: AIMediaCapability) {
+        if capability == .image {
+            isLoadingImageModels = true
+        } else {
+            isLoadingVideoModels = true
+        }
+        let config = appState.aiConfiguration
+        let rawDraft = (capability == .image) ? imageAPIKeyDraft : videoAPIKeyDraft
+        let keyOverride = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        Task {
+            do {
+                let models = try await client.fetchAvailableMediaModels(
+                    for: capability,
+                    configuration: config,
+                    apiKeyOverride: keyOverride.isEmpty ? nil : keyOverride
+                )
+                await MainActor.run {
+                    if !models.isEmpty {
+                        if capability == .image {
+                            fetchedImageModels = models
+                        } else {
+                            fetchedVideoModels = models
+                        }
+                    }
+                    if capability == .image {
+                        isLoadingImageModels = false
+                    } else {
+                        isLoadingVideoModels = false
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    if capability == .image {
+                        isLoadingImageModels = false
+                    } else {
+                        isLoadingVideoModels = false
+                    }
                 }
             }
         }

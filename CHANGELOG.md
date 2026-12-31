@@ -2,6 +2,14 @@
 
 All notable changes to **Biseo** are documented in this file.
 
+## [0.2.1] - 2026-12-30
+
+### Added
+- Inline Markdown formatting slash commands (headings, bold, italic, strikethrough, inline code, tables, and image picker) in `CoreBiseoPlugin`.
+
+### Fixed
+- OpenRouter image generation now routes to `https://openrouter.ai/api/v1/images/generations` by default instead of OpenAI's endpoint, with OpenRouter headers (`HTTP-Referer`, `X-Title`), `openai/` model prefix normalization, and support for `/chat/completions` multimodal image responses.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

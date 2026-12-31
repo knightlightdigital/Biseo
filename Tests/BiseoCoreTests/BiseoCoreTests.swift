@@ -204,6 +204,14 @@ struct BiseoCoreTests {
         let reloaded = VaultStore(vaultURL: vaultDir, seedSampleContentIfEmpty: false)
         let persisted = try #require(reloaded.storedFiles.first)
         #expect(persisted.tags == ["2026", "finance", "tax"])
+
+        // Attachments (images & videos in attachments/) are also surfaced in storedFiles
+        let savedVideoPath = try store.attachmentManager.saveImageData(Data([0x00, 0x00, 0x00, 0x18]), fileExtension: "mp4", preferredName: "clip")
+        store.refreshStoredFiles()
+        let attachmentFile = try #require(store.storedFiles.first { $0.relativePath == savedVideoPath })
+        #expect(attachmentFile.folderPath == VaultPaths.attachmentsDirectory)
+        #expect(attachmentFile.category == .media)
+        #expect(store.fileFolders.contains(VaultPaths.attachmentsDirectory))
     }
 
     @Test("Renames notes including frontmatter titles, case-only changes, and special characters")
@@ -319,5 +327,249 @@ struct BiseoCoreTests {
         #expect(MarkdownRichTextConverter.safeExternalURL(from: "ssh://example.com") == nil)
         #expect(MarkdownRichTextConverter.safeExternalURL(from: "tel:+15551234567") == nil)
         #expect(MarkdownRichTextConverter.safeExternalURL(from: "   ") == nil)
+    }
+
+    @Test("Moves notes between folders and root while preventing collisions and reserved targets")
+    @MainActor
+    func movesNotesBetweenFolders() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: false)
+        store.createNoteFolder(named: "Projects")
+        store.createNoteFolder(named: "Archive")
+
+        let note = try #require(store.createNote(title: "Roadmap", tags: ["work"], initialBody: "# Roadmap\n\n- [ ] Ship drag and drop\n"))
+        #expect(note.relativePath == "Roadmap.md")
+        #expect(note.folderPath == "")
+
+        // 1. Move root note into Projects folder
+        let movedToProjects = try #require(store.moveNote(at: note.relativePath, toFolder: "Projects"))
+        #expect(movedToProjects == "Projects/Roadmap.md")
+        #expect(store.note(at: "Roadmap.md") == nil)
+        let projectNote = try #require(store.note(at: "Projects/Roadmap.md"))
+        #expect(projectNote.folderPath == "Projects")
+        #expect(projectNote.frontmatterTags == ["work"])
+        #expect(projectNote.tasks.count == 1)
+
+        // 2. Moving into the same folder is a no-op
+        let samePath = try #require(store.moveNote(at: movedToProjects, toFolder: "Projects"))
+        #expect(samePath == "Projects/Roadmap.md")
+        #expect(store.lastErrorMessage == nil)
+
+        // 3. Move from Projects to Archive
+        let movedToArchive = try #require(store.moveNote(at: movedToProjects, toFolder: "Archive"))
+        #expect(movedToArchive == "Archive/Roadmap.md")
+        #expect(store.note(at: "Projects/Roadmap.md") == nil)
+        #expect(store.note(at: "Archive/Roadmap.md")?.folderPath == "Archive")
+
+        // 4. Move back to vault root ("")
+        let movedToRoot = try #require(store.moveNote(at: movedToArchive, toFolder: ""))
+        #expect(movedToRoot == "Roadmap.md")
+        #expect(store.note(at: "Archive/Roadmap.md") == nil)
+        #expect(store.note(at: "Roadmap.md")?.folderPath == "")
+
+        // 5. Reject filename collision in destination folder
+        let existingInProjects = try #require(store.createNote(title: "Roadmap", inFolder: "Projects", initialBody: "# Existing\n"))
+        #expect(existingInProjects.relativePath == "Projects/Roadmap.md")
+        let collisionResult = store.moveNote(at: "Roadmap.md", toFolder: "Projects")
+        #expect(collisionResult == nil)
+        #expect(store.lastErrorMessage != nil)
+        #expect(store.note(at: "Roadmap.md") != nil)
+        #expect(store.note(at: "Projects/Roadmap.md")?.body.contains("Existing") == true)
+
+        // 6. Reject reserved top-level folders and path traversal
+        store.lastErrorMessage = nil
+        #expect(store.moveNote(at: "Roadmap.md", toFolder: "attachments") == nil)
+        #expect(store.lastErrorMessage != nil)
+
+        store.lastErrorMessage = nil
+        #expect(store.moveNote(at: "Roadmap.md", toFolder: "../outside") == nil)
+        #expect(store.lastErrorMessage != nil)
+    }
+
+    @Test("Non-destructively deletes note folders by moving notes to parent folder and avoiding collisions")
+    @MainActor
+    func deletesNoteFoldersNonDestructively() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: false)
+        store.createNoteFolder(named: "Projects")
+        store.createNoteFolder(named: "2026", parentFolder: "Projects")
+
+        let rootNote = try #require(store.createNote(title: "Plan", initialBody: "# Root Plan\n"))
+        let projectNote = try #require(store.createNote(title: "Plan", inFolder: "Projects", initialBody: "# Project Plan\n"))
+        let nestedNote = try #require(store.createNote(title: "Q1", inFolder: "Projects/2026", initialBody: "# Q1 Goals\n"))
+
+        // 1. Delete nested folder Projects/2026 -> note moves up to Projects/
+        let nestedMoved = store.deleteNoteFolder("Projects/2026")
+        #expect(nestedMoved[nestedNote.relativePath] == "Projects/Q1.md")
+        #expect(!store.noteFolders.contains("Projects/2026"))
+        #expect(store.note(at: "Projects/Q1.md")?.body.contains("# Q1 Goals") == true)
+
+        // 2. Delete top-level folder Projects -> notes move to vault root without overwriting existing Plan.md
+        let topMoved = store.deleteNoteFolder("Projects")
+        #expect(!store.noteFolders.contains("Projects"))
+        #expect(store.note(at: rootNote.relativePath)?.body.contains("# Root Plan") == true)
+
+        let movedProjectPlanPath = try #require(topMoved[projectNote.relativePath])
+        #expect(movedProjectPlanPath != rootNote.relativePath)
+        #expect(store.note(at: movedProjectPlanPath)?.body.contains("# Project Plan") == true)
+        #expect(store.note(at: "Q1.md")?.body.contains("# Q1 Goals") == true)
+        #expect(store.notes.count == 3)
+
+        // 3. Reject deleting reserved directories
+        store.lastErrorMessage = nil
+        let reservedResult = store.deleteNoteFolder("attachments")
+        #expect(reservedResult.isEmpty)
+        #expect(store.lastErrorMessage != nil)
+    }
+
+    @Test("Non-destructively deletes tags from frontmatter, inline note bodies, and stored files without deleting items")
+    @MainActor
+    func deletesTagsNonDestructively() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: false)
+        let noteBody = """
+        # Sprint
+
+        - [ ] Ship feature #work #release
+        Discuss #Work with team and keep #workflow intact.
+        Code sample: `#work`
+        ```
+        #work
+        ```
+        """
+        let note = try #require(store.createNote(title: "Sprint", tags: ["work", "planning"], initialBody: noteBody))
+
+        let sampleFile = dir.deletingLastPathComponent().appendingPathComponent("external-spec-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: sampleFile) }
+        try "spec".write(to: sampleFile, atomically: true, encoding: .utf8)
+        store.importStoredFiles(from: [sampleFile], tags: ["work", "docs"])
+        let stored = try #require(store.storedFiles.first)
+
+        #expect(store.allTagsWithCounts.contains { $0.tag == "work" })
+
+        store.deleteTag("work")
+
+        // Tag is gone from the vault aggregate list
+        #expect(!store.allTagsWithCounts.contains { $0.tag == "work" })
+
+        // Note still exists with other tags, unrelated text, and code blocks preserved
+        let updatedNote = try #require(store.note(at: note.relativePath))
+        #expect(updatedNote.frontmatterTags == ["planning"])
+        #expect(!updatedNote.allTags.contains("work"))
+        #expect(updatedNote.allTags.contains("release"))
+        #expect(updatedNote.allTags.contains("workflow"))
+        #expect(updatedNote.body.contains("- [ ] Ship feature #release"))
+        #expect(updatedNote.body.contains("Discuss with team and keep #workflow intact."))
+        #expect(updatedNote.body.contains("Code sample: `#work`"))
+        #expect(updatedNote.body.contains("```\n#work\n```"))
+
+        // Stored file still exists with other tags preserved
+        let updatedFile = try #require(store.storedFiles.first { $0.relativePath == stored.relativePath })
+        #expect(updatedFile.tags == ["docs"])
+    }
+
+    @Test("Persists drag-and-drop note ordering independently for All Notes and folders")
+    @MainActor
+    func persistsCustomNoteOrderingAcrossScopes() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: false)
+        let alpha = try #require(store.createNote(title: "Alpha", inFolder: ""))
+        let beta = try #require(store.createNote(title: "Beta", inFolder: "Projects"))
+        let gamma = try #require(store.createNote(title: "Gamma", inFolder: "Projects"))
+        let delta = try #require(store.createNote(title: "Delta", inFolder: "Projects"))
+
+        // 1. Reorder in All Notes scope ("")
+        let allInitial = [alpha.relativePath, beta.relativePath, gamma.relativePath, delta.relativePath]
+        store.reorderNote(
+            sourcePath: delta.relativePath,
+            targetPath: alpha.relativePath,
+            inScope: "",
+            currentOrder: allInitial
+        )
+        let allSorted = store.sortedNotes(store.notes, inScope: "").map(\.relativePath)
+        #expect(allSorted == [delta.relativePath, alpha.relativePath, beta.relativePath, gamma.relativePath])
+        #expect(store.hasCustomNoteOrder(inScope: ""))
+        #expect(!store.hasCustomNoteOrder(inScope: "Projects"))
+
+        // 2. Reorder independently inside "Projects" folder
+        let projectsInitial = [beta.relativePath, gamma.relativePath, delta.relativePath]
+        store.reorderNote(
+            sourcePath: beta.relativePath,
+            targetPath: delta.relativePath,
+            inScope: "Projects",
+            currentOrder: projectsInitial
+        )
+        let projectsNotes = store.notes.filter { $0.folderPath == "Projects" }
+        let projectsSorted = store.sortedNotes(projectsNotes, inScope: "Projects").map(\.relativePath)
+        #expect(projectsSorted == [gamma.relativePath, delta.relativePath, beta.relativePath])
+
+        // 3. Survives reload from disk (.biseo/metadata.json)
+        let reloaded = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: false)
+        #expect(reloaded.sortedNotes(reloaded.notes, inScope: "").map(\.relativePath) == allSorted)
+        let reloadedProjects = reloaded.notes.filter { $0.folderPath == "Projects" }
+        #expect(reloaded.sortedNotes(reloadedProjects, inScope: "Projects").map(\.relativePath) == projectsSorted)
+
+        // 4. Renaming a note preserves its slot in both scopes
+        let renamedPath = try #require(reloaded.renameNote(at: gamma.relativePath, toNewTitle: "Gamma Prime"))
+        let afterRenameProjects = reloaded.sortedNotes(
+            reloaded.notes.filter { $0.folderPath == "Projects" },
+            inScope: "Projects"
+        ).map(\.relativePath)
+        #expect(afterRenameProjects == [renamedPath, delta.relativePath, beta.relativePath])
+
+        // 5. Resetting order clears custom order for that scope only
+        reloaded.resetNoteOrder(inScope: "Projects")
+        #expect(!reloaded.hasCustomNoteOrder(inScope: "Projects"))
+        #expect(reloaded.hasCustomNoteOrder(inScope: ""))
+    }
+
+    @Test("Pins notes to the top of All Notes and keeps pin state across reloads, renames, moves, and deletes")
+    @MainActor
+    func pinsNotesAndPreservesPinState() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: false)
+        let first = try #require(store.createNote(title: "First", inFolder: ""))
+        let second = try #require(store.createNote(title: "Second", inFolder: ""))
+        let third = try #require(store.createNote(title: "Third", inFolder: ""))
+
+        store.toggleNotePinned(at: first.relativePath)
+        #expect(store.isNotePinned(first.relativePath))
+        #expect(store.sortedNotes(store.notes, inScope: "").first?.relativePath == first.relativePath)
+
+        // Persists across reload
+        let reloaded = VaultStore(vaultURL: dir, seedSampleContentIfEmpty: false)
+        #expect(reloaded.isNotePinned(first.relativePath))
+        #expect(reloaded.sortedNotes(reloaded.notes, inScope: "").first?.relativePath == first.relativePath)
+
+        // Preserves pin across rename & move
+        let renamed = try #require(reloaded.renameNote(at: first.relativePath, toNewTitle: "Important"))
+        #expect(reloaded.isNotePinned(renamed))
+        #expect(!reloaded.isNotePinned(first.relativePath))
+
+        reloaded.createNoteFolder(named: "Archive")
+        let moved = try #require(reloaded.moveNote(at: renamed, toFolder: "Archive"))
+        #expect(reloaded.isNotePinned(moved))
+        #expect(reloaded.sortedNotes(reloaded.notes, inScope: "").first?.relativePath == moved)
+
+        // Unpin removes pin
+        reloaded.toggleNotePinned(at: moved)
+        #expect(!reloaded.isNotePinned(moved))
+
+        // Delete cleans up pin state
+        reloaded.setNotePinned(true, at: second.relativePath)
+        #expect(reloaded.isNotePinned(second.relativePath))
+        reloaded.deleteNote(at: second.relativePath)
+        #expect(!reloaded.isNotePinned(second.relativePath))
+        #expect(reloaded.note(at: third.relativePath) != nil)
     }
 }

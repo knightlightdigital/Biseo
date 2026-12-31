@@ -959,7 +959,7 @@ struct FilesVaultView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("New Storage Folder")
                 .font(.headline)
-            Text(selectedSubfolder.isEmpty ? "Creates a folder inside files/." : "Creates a subfolder inside files/\(selectedSubfolder).")
+            Text("Creates a top-level folder inside files/.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextField("Folder name", text: $newFolderName)
@@ -1010,7 +1010,7 @@ struct FilesVaultView: View {
     private func createStorageFolder() {
         let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        store.createStoredFileFolder(named: name, inSubfolder: selectedSubfolder)
+        store.createStoredFileFolder(named: name, inSubfolder: "")
         newFolderName = ""
         showNewFolderSheet = false
     }

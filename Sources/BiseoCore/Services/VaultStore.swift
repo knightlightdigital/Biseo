@@ -80,6 +80,10 @@ public final class VaultStore {
         reloadStoredFiles()
     }
 
+    public func refreshStoredFiles() {
+        reloadStoredFiles()
+    }
+
     private func reloadNotes() {
         do {
             let entries = try fileSystem.listFilesRecursively(under: "")
@@ -136,15 +140,17 @@ public final class VaultStore {
 
     private func reloadStoredFiles() {
         do {
-            let entries = try fileSystem.listFilesRecursively(under: VaultPaths.filesDirectory)
             var loaded: [StoredFile] = []
-            let prefix = VaultPaths.filesDirectory + "/"
 
-            for entry in entries {
+            // 1. User-managed vault files under `files/`
+            let filesEntries = try fileSystem.listFilesRecursively(under: VaultPaths.filesDirectory)
+            let filesPrefix = VaultPaths.filesDirectory + "/"
+
+            for entry in filesEntries {
                 let fileName = (entry.relativePath as NSString).lastPathComponent
                 let ext = (fileName as NSString).pathExtension.lowercased()
-                let insideFiles = entry.relativePath.hasPrefix(prefix)
-                    ? String(entry.relativePath.dropFirst(prefix.count))
+                let insideFiles = entry.relativePath.hasPrefix(filesPrefix)
+                    ? String(entry.relativePath.dropFirst(filesPrefix.count))
                     : entry.relativePath
                 let folder = (insideFiles as NSString).deletingLastPathComponent
                 let record = metadata.fileRecords[entry.relativePath]
@@ -164,12 +170,40 @@ public final class VaultStore {
                 )
             }
 
+            // 2. Embedded note media & attachments under `attachments/`
+            let attachmentEntries = (try? fileSystem.listFilesRecursively(under: VaultPaths.attachmentsDirectory)) ?? []
+            for entry in attachmentEntries {
+                let fileName = (entry.relativePath as NSString).lastPathComponent
+                let ext = (fileName as NSString).pathExtension.lowercased()
+                let folder = (entry.relativePath as NSString).deletingLastPathComponent
+                let record = metadata.fileRecords[entry.relativePath]
+
+                loaded.append(
+                    StoredFile(
+                        relativePath: entry.relativePath,
+                        fileName: fileName,
+                        fileExtension: ext,
+                        folderPath: folder.isEmpty ? VaultPaths.attachmentsDirectory : folder,
+                        fileSize: entry.fileSize,
+                        createdAt: entry.createdAt,
+                        modifiedAt: entry.modifiedAt,
+                        tags: record?.tags ?? [],
+                        notes: record?.notes ?? ""
+                    )
+                )
+            }
+
             self.storedFiles = loaded.sorted { $0.modifiedAt > $1.modifiedAt }
 
             let dirs = (try? fileSystem.listDirectoriesRecursively(under: VaultPaths.filesDirectory)) ?? []
-            self.fileFolders = dirs.map { dir in
-                dir.hasPrefix(prefix) ? String(dir.dropFirst(prefix.count)) : dir
+            var folders = dirs.map { dir in
+                dir.hasPrefix(filesPrefix) ? String(dir.dropFirst(filesPrefix.count)) : dir
             }
+            if !attachmentEntries.isEmpty && !folders.contains(VaultPaths.attachmentsDirectory) {
+                folders.append(VaultPaths.attachmentsDirectory)
+                folders.sort { $0.localizedStandardCompare($1) == .orderedAscending }
+            }
+            self.fileFolders = folders
         } catch {
             lastErrorMessage = error.localizedDescription
         }
@@ -336,6 +370,54 @@ public final class VaultStore {
         }
     }
 
+    /// Non-destructively deletes a note folder by moving any notes (and files) inside it
+    /// to its parent folder (or the vault root if top-level), renaming on collision, before removing the folder.
+    /// Returns a map of `oldRelativePath -> newRelativePath` for all moved notes.
+    @discardableResult
+    public func deleteNoteFolder(_ folderPath: String) -> [String: String] {
+        let cleanFolder = folderPath.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !cleanFolder.isEmpty else { return [:] }
+
+        let components = cleanFolder.split(separator: "/").map(String.init)
+        if components.contains("..") {
+            lastErrorMessage = "Invalid folder '\(cleanFolder)'."
+            return [:]
+        }
+        if let topComponent = components.first,
+           VaultPaths.reservedTopLevelDirectories.contains(topComponent) {
+            lastErrorMessage = "Cannot delete reserved folder '\(topComponent)'."
+            return [:]
+        }
+
+        guard fileSystem.isDirectory(relativePath: cleanFolder) else { return [:] }
+
+        let parentFolder = (cleanFolder as NSString).deletingLastPathComponent
+        var movedPaths: [String: String] = [:]
+
+        do {
+            let entries = try fileSystem.listFilesRecursively(under: cleanFolder)
+            for entry in entries {
+                let fileName = (entry.relativePath as NSString).lastPathComponent
+                let destination = uniquePath(inFolder: parentFolder, fileName: fileName)
+                try fileSystem.moveItem(fromRelativePath: entry.relativePath, toRelativePath: destination)
+                movedPaths[entry.relativePath] = destination
+            }
+
+            // Only remove the directory once no non-hidden files remain inside it.
+            let remaining = try fileSystem.listFilesRecursively(under: cleanFolder)
+            if remaining.isEmpty {
+                try fileSystem.deleteItem(relativePath: cleanFolder)
+            }
+            remapNoteOrderPaths(movedPaths, removedFolderScope: cleanFolder)
+            reloadNotes()
+            return movedPaths
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            reloadNotes()
+            return movedPaths
+        }
+    }
+
     public func saveNoteBody(_ newBody: String, for relativePath: String) {
         guard let existing = note(at: relativePath) else { return }
         var frontmatterTitle = MarkdownParser.splitFrontmatter(existing.rawContent).title
@@ -392,8 +474,58 @@ public final class VaultStore {
                 )
                 try fileSystem.writeString(raw, relativePath: newRel)
             }
+            if newRel != relativePath {
+                remapNoteOrderPaths([relativePath: newRel])
+            }
             reloadNotes()
             return newRel
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Moves an existing note to another folder relative to the vault root (empty string = vault root).
+    /// Returns the note's new relative path on success, or `nil` if the move failed or was rejected.
+    @discardableResult
+    public func moveNote(at relativePath: String, toFolder targetFolder: String) -> String? {
+        guard note(at: relativePath) != nil else { return nil }
+
+        let cleanFolder = targetFolder
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+
+        if !cleanFolder.isEmpty {
+            let components = cleanFolder.split(separator: "/").map(String.init)
+            if components.contains("..") {
+                lastErrorMessage = "Invalid destination folder '\(cleanFolder)'."
+                return nil
+            }
+            if let topComponent = components.first,
+               VaultPaths.reservedTopLevelDirectories.contains(topComponent) {
+                lastErrorMessage = "Cannot move notes into reserved folder '\(topComponent)'."
+                return nil
+            }
+        }
+
+        let fileName = (relativePath as NSString).lastPathComponent
+        let destination = cleanFolder.isEmpty ? fileName : "\(cleanFolder)/\(fileName)"
+
+        if destination == relativePath {
+            return relativePath
+        }
+
+        let isCaseOnlyMove = destination.lowercased() == relativePath.lowercased()
+        if !isCaseOnlyMove && fileSystem.fileExists(relativePath: destination) {
+            let folderLabel = cleanFolder.isEmpty ? "All Notes" : "'\(cleanFolder)'"
+            lastErrorMessage = "A note named '\(fileName)' already exists in \(folderLabel)."
+            return nil
+        }
+
+        do {
+            try fileSystem.moveItem(fromRelativePath: relativePath, toRelativePath: destination)
+            remapNoteOrderPaths([relativePath: destination], movedToFolder: cleanFolder)
+            reloadNotes()
+            return destination
         } catch {
             lastErrorMessage = error.localizedDescription
             return nil
@@ -431,12 +563,251 @@ public final class VaultStore {
         }
     }
 
+    /// Non-destructively deletes a tag across the vault by removing it from every note's frontmatter,
+    /// inline Markdown body tags, and stored file tag records without deleting any notes or files.
+    public func deleteTag(_ tag: String) {
+        let norm = TagNormalizer.normalize(tag)
+        guard !norm.isEmpty else { return }
+
+        var notesModified = false
+        for note in notes where note.allTags.contains(norm) {
+            let updatedFrontmatter = note.frontmatterTags.filter { TagNormalizer.normalize($0) != norm }
+            let updatedBody = MarkdownParser.removingInlineTag(norm, from: note.body)
+            let frontmatterTitle = MarkdownParser.splitFrontmatter(note.rawContent).title
+            let raw = MarkdownParser.serialize(
+                title: frontmatterTitle,
+                frontmatterTags: updatedFrontmatter,
+                body: updatedBody
+            )
+            do {
+                try fileSystem.writeString(raw, relativePath: note.relativePath)
+                notesModified = true
+            } catch {
+                lastErrorMessage = error.localizedDescription
+            }
+        }
+
+        var filesModified = false
+        for (path, var record) in metadata.fileRecords {
+            let filtered = record.tags.filter { TagNormalizer.normalize($0) != norm }
+            if filtered.count != record.tags.count {
+                record.tags = filtered
+                metadata.fileRecords[path] = record
+                filesModified = true
+            }
+        }
+
+        if filesModified {
+            saveMetadata()
+            reloadStoredFiles()
+        }
+        if notesModified {
+            reloadNotes()
+        }
+    }
+
     public func deleteNote(at relativePath: String) {
         do {
             try fileSystem.deleteItem(relativePath: relativePath)
+            removeNoteFromOrders(relativePath)
             reloadNotes()
         } catch {
             lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Pinned Notes & Custom Note Sorting (All Notes & Per-Folder)
+
+    public func isNotePinned(_ relativePath: String) -> Bool {
+        metadata.pinnedNotePaths.contains(relativePath)
+    }
+
+    public func setNotePinned(_ pinned: Bool, at relativePath: String) {
+        guard note(at: relativePath) != nil else { return }
+        if pinned {
+            if !metadata.pinnedNotePaths.contains(relativePath) {
+                metadata.pinnedNotePaths.insert(relativePath, at: 0)
+                saveMetadata()
+            }
+        } else {
+            let before = metadata.pinnedNotePaths.count
+            metadata.pinnedNotePaths.removeAll { $0 == relativePath }
+            if metadata.pinnedNotePaths.count != before {
+                saveMetadata()
+            }
+        }
+    }
+
+    public func toggleNotePinned(at relativePath: String) {
+        setNotePinned(!isNotePinned(relativePath), at: relativePath)
+    }
+
+    public func hasCustomNoteOrder(inScope scope: String) -> Bool {
+        guard let order = metadata.noteOrderByScope[scope] else { return false }
+        return !order.isEmpty
+    }
+
+    /// Returns `candidates` sorted with pinned notes first, then by the persisted drag-and-drop order
+    /// for `scope` (`""` for All Notes, or a folder's relative path), falling back to `modifiedAt` descending.
+    public func sortedNotes(_ candidates: [NoteDocument], inScope scope: String) -> [NoteDocument] {
+        let pinnedSet = Set(metadata.pinnedNotePaths)
+        let savedOrder = metadata.noteOrderByScope[scope] ?? []
+        var rankByPath: [String: Int] = [:]
+        rankByPath.reserveCapacity(savedOrder.count)
+        for (index, path) in savedOrder.enumerated() where rankByPath[path] == nil {
+            rankByPath[path] = index
+        }
+
+        if pinnedSet.isEmpty && rankByPath.isEmpty {
+            return candidates
+        }
+
+        return candidates.sorted { lhs, rhs in
+            let lhsPinned = pinnedSet.contains(lhs.relativePath)
+            let rhsPinned = pinnedSet.contains(rhs.relativePath)
+            if lhsPinned != rhsPinned {
+                return lhsPinned
+            }
+
+            if !rankByPath.isEmpty {
+                let lhsRank = rankByPath[lhs.relativePath]
+                let rhsRank = rankByPath[rhs.relativePath]
+                switch (lhsRank, rhsRank) {
+                case let (l?, r?):
+                    return l < r
+                case (nil, _?):
+                    return true
+                case (_?, nil):
+                    return false
+                case (nil, nil):
+                    break
+                }
+            }
+            return lhs.modifiedAt > rhs.modifiedAt
+        }
+    }
+
+    /// Reorders `sourcePath` relative to `targetPath` within `scope` (`""` for All Notes or a folder path)
+    /// and persists the resulting order in `.biseo/metadata.json`.
+    public func reorderNote(
+        sourcePath: String,
+        targetPath: String,
+        inScope scope: String,
+        currentOrder: [String]
+    ) {
+        guard sourcePath != targetPath else { return }
+        var order = currentOrder
+        guard let sourceIndex = order.firstIndex(of: sourcePath),
+              let targetIndex = order.firstIndex(of: targetPath) else {
+            return
+        }
+
+        let moved = order.remove(at: sourceIndex)
+        order.insert(moved, at: targetIndex)
+        metadata.noteOrderByScope[scope] = order
+        saveMetadata()
+    }
+
+    /// Clears custom drag-and-drop ordering for `scope`, reverting to default `modifiedAt` descending order.
+    public func resetNoteOrder(inScope scope: String) {
+        guard metadata.noteOrderByScope.removeValue(forKey: scope) != nil else { return }
+        saveMetadata()
+    }
+
+    private func removeNoteFromOrders(_ relativePath: String) {
+        var changed = false
+        let pinnedBefore = metadata.pinnedNotePaths.count
+        metadata.pinnedNotePaths.removeAll { $0 == relativePath }
+        if metadata.pinnedNotePaths.count != pinnedBefore {
+            changed = true
+        }
+        for (scope, paths) in metadata.noteOrderByScope {
+            let filtered = paths.filter { $0 != relativePath }
+            if filtered.count != paths.count {
+                if filtered.isEmpty {
+                    metadata.noteOrderByScope.removeValue(forKey: scope)
+                } else {
+                    metadata.noteOrderByScope[scope] = filtered
+                }
+                changed = true
+            }
+        }
+        if changed {
+            saveMetadata()
+        }
+    }
+
+    private func remapNoteOrderPaths(
+        _ mapping: [String: String],
+        movedToFolder targetFolder: String? = nil,
+        removedFolderScope: String? = nil
+    ) {
+        guard !mapping.isEmpty || removedFolderScope != nil else { return }
+        var changed = false
+
+        if let removedFolderScope {
+            for key in Array(metadata.noteOrderByScope.keys) {
+                if key == removedFolderScope || key.hasPrefix(removedFolderScope + "/") {
+                    metadata.noteOrderByScope.removeValue(forKey: key)
+                    changed = true
+                }
+            }
+        }
+
+        if !metadata.pinnedNotePaths.isEmpty {
+            var updatedPinned: [String] = []
+            var pinnedChanged = false
+            for path in metadata.pinnedNotePaths {
+                if let newPath = mapping[path] {
+                    if !updatedPinned.contains(newPath) {
+                        updatedPinned.append(newPath)
+                    }
+                    pinnedChanged = true
+                } else if !updatedPinned.contains(path) {
+                    updatedPinned.append(path)
+                }
+            }
+            if pinnedChanged {
+                metadata.pinnedNotePaths = updatedPinned
+                changed = true
+            }
+        }
+
+        for (scope, paths) in metadata.noteOrderByScope {
+            var updated: [String] = []
+            var scopeChanged = false
+            for path in paths {
+                if let newPath = mapping[path] {
+                    scopeChanged = true
+                    if scope.isEmpty {
+                        updated.append(newPath)
+                    } else if let targetFolder {
+                        let belongsToScope = targetFolder == scope || targetFolder.hasPrefix(scope + "/")
+                        if belongsToScope {
+                            updated.append(newPath)
+                        }
+                    } else {
+                        let newFolder = (newPath as NSString).deletingLastPathComponent
+                        if newFolder == scope || newFolder.hasPrefix(scope + "/") {
+                            updated.append(newPath)
+                        }
+                    }
+                } else {
+                    updated.append(path)
+                }
+            }
+            if scopeChanged {
+                if updated.isEmpty {
+                    metadata.noteOrderByScope.removeValue(forKey: scope)
+                } else {
+                    metadata.noteOrderByScope[scope] = updated
+                }
+                changed = true
+            }
+        }
+
+        if changed {
+            saveMetadata()
         }
     }
 
@@ -491,6 +862,7 @@ public final class VaultStore {
         do {
             let summary = try importer.importURLs(urls, intoFolder: folder)
             reloadNotes()
+            reloadStoredFiles()
             return summary
         } catch {
             lastErrorMessage = error.localizedDescription
@@ -502,7 +874,9 @@ public final class VaultStore {
 
     public func embedImage(_ image: NSImage, preferredName: String = "image") -> String? {
         do {
-            return try attachmentManager.saveImage(image, preferredName: preferredName)
+            let path = try attachmentManager.saveImage(image, preferredName: preferredName)
+            reloadStoredFiles()
+            return path
         } catch {
             lastErrorMessage = error.localizedDescription
             return nil
@@ -511,7 +885,9 @@ public final class VaultStore {
 
     public func embedImageFile(from url: URL) -> String? {
         do {
-            return try attachmentManager.importImageFile(from: url)
+            let path = try attachmentManager.importImageFile(from: url)
+            reloadStoredFiles()
+            return path
         } catch {
             lastErrorMessage = error.localizedDescription
             return nil
@@ -658,6 +1034,22 @@ public final class VaultStore {
     }
 
     // MARK: - Helpers & Starter Seed
+
+    private func uniquePath(inFolder folder: String, fileName: String) -> String {
+        let cleanFolder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let nsName = fileName as NSString
+        let base = nsName.deletingPathExtension
+        let ext = nsName.pathExtension
+
+        var candidate = cleanFolder.isEmpty ? fileName : "\(cleanFolder)/\(fileName)"
+        var counter = 1
+        while fileSystem.fileExists(relativePath: candidate) {
+            let numbered = ext.isEmpty ? "\(base) \(counter)" : "\(base) \(counter).\(ext)"
+            candidate = cleanFolder.isEmpty ? numbered : "\(cleanFolder)/\(numbered)"
+            counter += 1
+        }
+        return candidate
+    }
 
     private func uniqueStoredFilePath(inDirectory dir: String, fileName: String) -> String {
         var candidate = "\(dir)/\(fileName)"

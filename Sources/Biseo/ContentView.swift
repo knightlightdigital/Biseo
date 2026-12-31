@@ -8,6 +8,17 @@ struct ContentView: View {
 
     @State private var showNewFolderSheet = false
     @State private var newFolderName = ""
+    @State private var newFolderParentPath = ""
+    @State private var activeDropTarget: SidebarDropTarget?
+    @State private var activeNoteReorderTarget: String?
+    @State private var pendingFolderDeletion: String?
+    @State private var pendingTagDeletion: String?
+
+    private enum SidebarDropTarget: Hashable {
+        case root
+        case folder(String)
+        case tag(String)
+    }
 
     var body: some View {
         @Bindable var state = appState
@@ -66,10 +77,53 @@ struct ContentView: View {
         } message: {
             Text(store.lastErrorMessage ?? "")
         }
+        .alert(
+            "Delete Folder",
+            isPresented: Binding(
+                get: { pendingFolderDeletion != nil },
+                set: { if !$0 { pendingFolderDeletion = nil } }
+            ),
+            presenting: pendingFolderDeletion
+        ) { folder in
+            Button("Cancel", role: .cancel) {
+                pendingFolderDeletion = nil
+            }
+            Button("Delete Folder", role: .destructive) {
+                deleteFolder(folder)
+                pendingFolderDeletion = nil
+            }
+        } message: { folder in
+            let parent = (folder as NSString).deletingLastPathComponent
+            let destinationLabel = parent.isEmpty ? "All Notes" : "'\(parent)'"
+            Text("Delete folder '\(folder)'? Any notes inside will be kept and moved to \(destinationLabel).")
+        }
+        .alert(
+            "Delete Tag",
+            isPresented: Binding(
+                get: { pendingTagDeletion != nil },
+                set: { if !$0 { pendingTagDeletion = nil } }
+            ),
+            presenting: pendingTagDeletion
+        ) { tag in
+            Button("Cancel", role: .cancel) {
+                pendingTagDeletion = nil
+            }
+            Button("Delete Tag", role: .destructive) {
+                deleteTag(tag)
+                pendingTagDeletion = nil
+            }
+        } message: { tag in
+            Text("Remove #\(tag) from all notes and files? Your notes and files will not be deleted.")
+        }
         .sheet(isPresented: $showNewFolderSheet) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("New Note Folder")
+                Text(newFolderParentPath.isEmpty ? "New Note Folder" : "New Subfolder")
                     .font(.headline)
+                Text(newFolderParentPath.isEmpty
+                     ? "Creates a new top-level folder."
+                     : "Creates a subfolder inside '\(newFolderParentPath)'.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 TextField("Folder name", text: $newFolderName)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { createFolder() }
@@ -77,6 +131,7 @@ struct ContentView: View {
                     Spacer()
                     Button("Cancel") {
                         newFolderName = ""
+                        newFolderParentPath = ""
                         showNewFolderSheet = false
                     }
                     Button("Create") { createFolder() }
@@ -92,8 +147,9 @@ struct ContentView: View {
     private func createFolder() {
         let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        store.createNoteFolder(named: name, parentFolder: appState.activeNoteFolder)
+        store.createNoteFolder(named: name, parentFolder: newFolderParentPath)
         newFolderName = ""
+        newFolderParentPath = ""
         showNewFolderSheet = false
     }
 
@@ -115,7 +171,18 @@ struct ContentView: View {
                 } icon: {
                     Image(systemName: "doc.text")
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .padding(.vertical, 2)
+                .padding(.horizontal, 4)
+                .background(dropTargetBackground(isTargeted: activeDropTarget == .root))
+                .overlay(dropTargetOverlay(isTargeted: activeDropTarget == .root))
                 .tag(SidebarSelection.allNotes)
+                .dropDestination(for: String.self) { items, _ in
+                    handleNoteDrop(items, intoFolder: "")
+                } isTargeted: { isTargeted in
+                    updateDropTarget(.root, isTargeted: isTargeted)
+                }
 
                 Label {
                     HStack {
@@ -155,8 +222,32 @@ struct ContentView: View {
                         .foregroundStyle(.tertiary)
                 } else {
                     ForEach(store.noteFolders, id: \.self) { folder in
-                        Label(folder, systemImage: "folder")
+                        let target = SidebarDropTarget.folder(folder)
+                        let isTargeted = activeDropTarget == target
+                        Label(folder, systemImage: isTargeted ? "folder.fill" : "folder")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .padding(.vertical, 2)
+                            .padding(.horizontal, 4)
+                            .background(dropTargetBackground(isTargeted: isTargeted))
+                            .overlay(dropTargetOverlay(isTargeted: isTargeted))
                             .tag(SidebarSelection.noteFolder(folder))
+                            .dropDestination(for: String.self) { items, _ in
+                                handleNoteDrop(items, intoFolder: folder)
+                            } isTargeted: { targeted in
+                                updateDropTarget(target, isTargeted: targeted)
+                            }
+                            .contextMenu {
+                                Button("New Folder Here...") {
+                                    newFolderParentPath = folder
+                                    newFolderName = ""
+                                    showNewFolderSheet = true
+                                }
+                                Divider()
+                                Button("Delete Folder", role: .destructive) {
+                                    pendingFolderDeletion = folder
+                                }
+                            }
                     }
                 }
             } header: {
@@ -164,19 +255,23 @@ struct ContentView: View {
                     Text("Folders")
                     Spacer()
                     Button {
+                        newFolderParentPath = ""
+                        newFolderName = ""
                         showNewFolderSheet = true
                     } label: {
                         Image(systemName: "folder.badge.plus")
                             .font(.caption)
                     }
                     .buttonStyle(.plain)
-                    .help("New Note Folder")
+                    .help("New Top-Level Folder")
                 }
             }
 
             if !store.allTagsWithCounts.isEmpty {
                 Section("Tags") {
                     ForEach(store.allTagsWithCounts, id: \.tag) { item in
+                        let target = SidebarDropTarget.tag(item.tag)
+                        let isTargeted = activeDropTarget == target
                         Label {
                             HStack {
                                 Text("#\(item.tag)")
@@ -186,10 +281,26 @@ struct ContentView: View {
                                     .foregroundStyle(.secondary)
                             }
                         } icon: {
-                            Image(systemName: "tag")
+                            Image(systemName: isTargeted ? "tag.fill" : "tag")
                                 .foregroundStyle(appState.activeTheme.tagText.color)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 4)
+                        .background(dropTargetBackground(isTargeted: isTargeted))
+                        .overlay(dropTargetOverlay(isTargeted: isTargeted))
                         .tag(SidebarSelection.tag(item.tag))
+                        .dropDestination(for: String.self) { items, _ in
+                            handleNoteDrop(items, ontoTag: item.tag)
+                        } isTargeted: { targeted in
+                            updateDropTarget(target, isTargeted: targeted)
+                        }
+                        .contextMenu {
+                            Button("Delete Tag", role: .destructive) {
+                                pendingTagDeletion = item.tag
+                            }
+                        }
                     }
                 }
             }
@@ -237,15 +348,31 @@ struct ContentView: View {
 
     // MARK: - Notes List Column
 
+    private var currentNoteSortScope: String? {
+        switch appState.sidebarSelection {
+        case .allNotes:
+            return ""
+        case .noteFolder(let folder):
+            return folder
+        default:
+            return nil
+        }
+    }
+
+    private var canReorderNotes: Bool {
+        currentNoteSortScope != nil && appState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var filteredNotes: [NoteDocument] {
         let base: [NoteDocument]
         switch appState.sidebarSelection {
         case .allNotes:
-            base = store.notes
+            base = store.sortedNotes(store.notes, inScope: "")
         case .noteFolder(let folder):
-            base = store.notes.filter {
+            let folderNotes = store.notes.filter {
                 $0.folderPath == folder || $0.folderPath.hasPrefix(folder + "/")
             }
+            base = store.sortedNotes(folderNotes, inScope: folder)
         case .tag(let tag):
             base = store.notes.filter { $0.allTags.contains(tag) }
         default:
@@ -267,11 +394,29 @@ struct ContentView: View {
         @Bindable var state = appState
 
         return VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(notesListHeaderTitle)
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
+                if let scope = currentNoteSortScope {
+                    let hasCustomOrder = store.hasCustomNoteOrder(inScope: scope)
+                    Menu {
+                        Text(hasCustomOrder ? "Sort: Custom (Drag & Drop)" : "Sort: Date Modified")
+                        Divider()
+                        Button("Reset to Date Modified") {
+                            store.resetNoteOrder(inScope: scope)
+                        }
+                        .disabled(!hasCustomOrder)
+                    } label: {
+                        Image(systemName: hasCustomOrder ? "arrow.up.arrow.down.circle.fill" : "arrow.up.arrow.down")
+                            .font(.caption)
+                            .foregroundStyle(hasCustomOrder ? appState.activeTheme.accent.color : .secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help(hasCustomOrder ? "Custom drag-and-drop order active (click to reset)" : "Drag notes to reorder manually")
+                }
                 Text("\(filteredNotes.count)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -301,9 +446,42 @@ struct ContentView: View {
             } else {
                 List(selection: $state.selectedNotePath) {
                     ForEach(filteredNotes) { note in
-                        NoteRowView(note: note, theme: appState.activeTheme)
+                        let isReorderTargeted = activeNoteReorderTarget == note.relativePath
+                        let isPinned = store.isNotePinned(note.relativePath)
+                        NoteRowView(note: note, theme: appState.activeTheme, isPinned: isPinned)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .padding(.horizontal, 4)
+                            .background(dropTargetBackground(isTargeted: isReorderTargeted))
+                            .overlay(dropTargetOverlay(isTargeted: isReorderTargeted))
                             .tag(note.relativePath)
+                            .draggable(note.relativePath) {
+                                Label(note.title, systemImage: "doc.text")
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .dropDestination(for: String.self) { items, _ in
+                                handleNoteReorderDrop(items, onto: note.relativePath)
+                            } isTargeted: { targeted in
+                                guard canReorderNotes else {
+                                    activeNoteReorderTarget = nil
+                                    return
+                                }
+                                if targeted {
+                                    activeNoteReorderTarget = note.relativePath
+                                } else if activeNoteReorderTarget == note.relativePath {
+                                    activeNoteReorderTarget = nil
+                                }
+                            }
                             .contextMenu {
+                                Button {
+                                    store.toggleNotePinned(at: note.relativePath)
+                                } label: {
+                                    Label(isPinned ? "Unpin Note" : "Pin Note", systemImage: isPinned ? "pin.slash" : "pin")
+                                }
+                                Divider()
                                 Button("Reveal in Finder") {
                                     let url = store.resolvedURL(for: note.relativePath)
                                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -311,6 +489,40 @@ struct ContentView: View {
                                 Button("Open in Default Markdown App") {
                                     let url = store.resolvedURL(for: note.relativePath)
                                     NSWorkspace.shared.open(url)
+                                }
+                                if !store.noteFolders.isEmpty || !note.folderPath.isEmpty {
+                                    Menu("Move to Folder") {
+                                        if !note.folderPath.isEmpty {
+                                            Button {
+                                                _ = moveNote(at: note.relativePath, toFolder: "")
+                                            } label: {
+                                                Label("All Notes (Root)", systemImage: "tray")
+                                            }
+                                            if !store.noteFolders.isEmpty {
+                                                Divider()
+                                            }
+                                        }
+                                        ForEach(store.noteFolders, id: \.self) { folder in
+                                            Button {
+                                                _ = moveNote(at: note.relativePath, toFolder: folder)
+                                            } label: {
+                                                Label(folder, systemImage: "folder")
+                                            }
+                                            .disabled(note.folderPath == folder)
+                                        }
+                                    }
+                                }
+                                if !store.allTagsWithCounts.isEmpty {
+                                    Menu("Add Tag") {
+                                        ForEach(store.allTagsWithCounts, id: \.tag) { item in
+                                            Button {
+                                                store.addTag(item.tag, toNote: note.relativePath)
+                                            } label: {
+                                                Label("#\(item.tag)", systemImage: "tag")
+                                            }
+                                            .disabled(note.allTags.contains(item.tag))
+                                        }
+                                    }
                                 }
                                 Divider()
                                 Button("Delete Note", role: .destructive) {
@@ -335,15 +547,120 @@ struct ContentView: View {
         default: return "Notes"
         }
     }
+
+    // MARK: - Note Drag & Drop
+
+    private func updateDropTarget(_ target: SidebarDropTarget, isTargeted: Bool) {
+        if isTargeted {
+            activeDropTarget = target
+        } else if activeDropTarget == target {
+            activeDropTarget = nil
+        }
+    }
+
+    @ViewBuilder
+    private func dropTargetBackground(isTargeted: Bool) -> some View {
+        if isTargeted {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.accentColor.opacity(0.18))
+        }
+    }
+
+    @ViewBuilder
+    private func dropTargetOverlay(isTargeted: Bool) -> some View {
+        if isTargeted {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.accentColor, lineWidth: 1.5)
+        }
+    }
+
+    private func handleNoteDrop(_ items: [String], intoFolder targetFolder: String) -> Bool {
+        activeDropTarget = nil
+        activeNoteReorderTarget = nil
+        var movedAny = false
+        for sourcePath in items {
+            if moveNote(at: sourcePath, toFolder: targetFolder) {
+                movedAny = true
+            }
+        }
+        return movedAny
+    }
+
+    private func handleNoteReorderDrop(_ items: [String], onto targetPath: String) -> Bool {
+        activeNoteReorderTarget = nil
+        guard canReorderNotes, let scope = currentNoteSortScope else { return false }
+        let visiblePaths = filteredNotes.map(\.relativePath)
+        var reordered = false
+        for sourcePath in items {
+            guard sourcePath != targetPath, visiblePaths.contains(sourcePath) else { continue }
+            store.reorderNote(
+                sourcePath: sourcePath,
+                targetPath: targetPath,
+                inScope: scope,
+                currentOrder: visiblePaths
+            )
+            reordered = true
+        }
+        return reordered
+    }
+
+    private func handleNoteDrop(_ items: [String], ontoTag tag: String) -> Bool {
+        activeDropTarget = nil
+        var taggedAny = false
+        for sourcePath in items {
+            guard let note = store.note(at: sourcePath) else { continue }
+            if !note.allTags.contains(tag) {
+                store.addTag(tag, toNote: sourcePath)
+            }
+            taggedAny = true
+        }
+        return taggedAny
+    }
+
+    private func moveNote(at sourcePath: String, toFolder targetFolder: String) -> Bool {
+        guard store.note(at: sourcePath) != nil else { return false }
+        guard let newPath = store.moveNote(at: sourcePath, toFolder: targetFolder) else {
+            return false
+        }
+        if appState.selectedNotePath == sourcePath {
+            appState.selectedNotePath = newPath
+        }
+        return true
+    }
+
+    private func deleteFolder(_ folder: String) {
+        let parent = (folder as NSString).deletingLastPathComponent
+        let movedPaths = store.deleteNoteFolder(folder)
+        if let selected = appState.selectedNotePath, let updated = movedPaths[selected] {
+            appState.selectedNotePath = updated
+        }
+        if case .noteFolder(let current) = appState.sidebarSelection,
+           current == folder || current.hasPrefix(folder + "/") {
+            appState.sidebarSelection = parent.isEmpty ? .allNotes : .noteFolder(parent)
+        }
+    }
+
+    private func deleteTag(_ tag: String) {
+        store.deleteTag(tag)
+        if appState.sidebarSelection == .tag(tag) {
+            appState.sidebarSelection = .allNotes
+        }
+    }
 }
 
 private struct NoteRowView: View {
     let note: NoteDocument
     let theme: BiseoTheme
+    var isPinned: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.accent.color)
+                }
                 Text(note.title)
                     .font(.headline)
                     .lineLimit(1)

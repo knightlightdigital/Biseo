@@ -220,6 +220,119 @@ public enum MarkdownParser {
         return deduplicatedSorted(tags)
     }
 
+    /// Removes inline `#tag` occurrences matching `tag` (case-insensitively) from Markdown body text
+    /// while leaving fenced code blocks, inline code spans, and unrelated text untouched.
+    public static func removingInlineTag(_ tag: String, from markdown: String) -> String {
+        let target = TagNormalizer.normalize(tag)
+        guard !target.isEmpty else { return markdown }
+
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var resultLines: [String] = []
+        resultLines.reserveCapacity(lines.count)
+        var inCodeFence = false
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inCodeFence.toggle()
+                resultLines.append(line)
+                continue
+            }
+            if inCodeFence {
+                resultLines.append(line)
+                continue
+            }
+            resultLines.append(removingInlineTagFromLine(target, line: line))
+        }
+
+        return resultLines.joined(separator: "\n")
+    }
+
+    private static func removingInlineTagFromLine(_ target: String, line: String) -> String {
+        // Split line into alternating non-code and inline-code (`...`) segments so backticked tags are untouched.
+        var output = ""
+        var current = ""
+        var inTicks = false
+
+        for ch in line {
+            if ch == "`" {
+                if !inTicks {
+                    output.append(removingInlineTagFromPlainSegment(target, segment: current, isStartOfLine: output.isEmpty))
+                    current = "`"
+                    inTicks = true
+                } else {
+                    current.append("`")
+                    output.append(current)
+                    current = ""
+                    inTicks = false
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+
+        if !current.isEmpty {
+            if inTicks {
+                output.append(current)
+            } else {
+                output.append(removingInlineTagFromPlainSegment(target, segment: current, isStartOfLine: output.isEmpty))
+            }
+        }
+
+        return output
+    }
+
+    private static func removingInlineTagFromPlainSegment(_ target: String, segment: String, isStartOfLine: Bool) -> String {
+        let nsSegment = segment as NSString
+        let matches = inlineTagRegex.matches(in: segment, range: NSRange(location: 0, length: nsSegment.length))
+        guard !matches.isEmpty else { return segment }
+
+        var mutable = segment
+        // Apply replacements from back to front so NSRanges remain valid.
+        for match in matches.reversed() {
+            guard match.numberOfRanges > 1 else { continue }
+            let rawTag = nsSegment.substring(with: match.range(at: 1))
+            guard TagNormalizer.normalize(rawTag) == target else { continue }
+
+            let fullRange = match.range
+            let fullMatchString = nsSegment.substring(with: fullRange)
+            var removeLocation = fullRange.location
+            var removeLength = fullRange.length
+
+            if fullMatchString.hasPrefix("(") {
+                // Keep the opening parenthesis; remove only `#tag`.
+                removeLocation += 1
+                removeLength -= 1
+            } else if fullMatchString.hasPrefix("#") {
+                // Tag at start of segment; also trim a single trailing space if present.
+                let afterIndex = removeLocation + removeLength
+                if afterIndex < (mutable as NSString).length {
+                    let nextChar = (mutable as NSString).substring(with: NSRange(location: afterIndex, length: 1))
+                    if nextChar == " " || nextChar == "\t" {
+                        removeLength += 1
+                    }
+                }
+            } else {
+                // Preceded by whitespace: if this is the only leading whitespace at line start, keep indentation unless nothing precedes it.
+                if isStartOfLine && removeLocation == 0 {
+                    let afterIndex = removeLocation + removeLength
+                    if afterIndex < (mutable as NSString).length {
+                        let nextChar = (mutable as NSString).substring(with: NSRange(location: afterIndex, length: 1))
+                        if nextChar == " " || nextChar == "\t" {
+                            removeLocation += 1
+                        }
+                    }
+                }
+            }
+
+            let removalRange = NSRange(location: removeLocation, length: removeLength)
+            mutable = (mutable as NSString).replacingCharacters(in: removalRange, with: "")
+        }
+
+        return mutable
+    }
+
     public static func extractWikiLinks(from markdown: String) -> [WikiLink] {
         var results: [WikiLink] = []
         var seen = Set<String>()

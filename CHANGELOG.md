@@ -5,6 +5,13 @@ All notable changes to **Biseo** are documented in this file.
 > [!NOTE]
 > Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Breaking changes may occur between releases.
 
+## [0.2.5] - 2026-12-31
+
+### Added
+- Drag-and-drop note sorting in **All Notes** and within individual **Folders**, persisted per scope in `.biseo/metadata.json` with a **Reset to Date Modified** option in the notes list header.
+- Right-click **Pin Note** / **Unpin Note** in the notes list to pin important notes to the top with a pin indicator, preserved across reloads, renames, folder moves, and deletions.
+- Drag-and-drop notes onto sidebar folders and tags, plus **Move to Folder**, **Add Tag**, **New Subfolder**, and non-destructive **Delete Folder** and **Delete Tag** actions.
+
 ## [0.2.4] - 2026-12-30
 
 ### Security

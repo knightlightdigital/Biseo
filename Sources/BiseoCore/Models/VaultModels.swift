@@ -253,6 +253,10 @@ public struct VaultMetadata: Codable, Sendable {
     public var preferredEditorMode: NoteEditorMode
     /// Map of `files/...` relative path -> file metadata (tags, notes).
     public var fileRecords: [String: StoredFileMetadataRecord]
+    /// Custom drag-and-drop note ordering keyed by scope (`""` for All Notes, or folder relative path).
+    public var noteOrderByScope: [String: [String]]
+    /// Relative paths of notes pinned to the top of the list.
+    public var pinnedNotePaths: [String]
     /// Future-ready capabilities flags (encryption, cloud sync, email).
     public var encryptionEnabled: Bool
     public var cloudSyncProvider: String?
@@ -261,14 +265,39 @@ public struct VaultMetadata: Codable, Sendable {
         schemaVersion: Int = 1,
         preferredEditorMode: NoteEditorMode = .easy,
         fileRecords: [String: StoredFileMetadataRecord] = [:],
+        noteOrderByScope: [String: [String]] = [:],
+        pinnedNotePaths: [String] = [],
         encryptionEnabled: Bool = false,
         cloudSyncProvider: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.preferredEditorMode = preferredEditorMode
         self.fileRecords = fileRecords
+        self.noteOrderByScope = noteOrderByScope
+        self.pinnedNotePaths = pinnedNotePaths
         self.encryptionEnabled = encryptionEnabled
         self.cloudSyncProvider = cloudSyncProvider
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case preferredEditorMode
+        case fileRecords
+        case noteOrderByScope
+        case pinnedNotePaths
+        case encryptionEnabled
+        case cloudSyncProvider
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        self.preferredEditorMode = try container.decodeIfPresent(NoteEditorMode.self, forKey: .preferredEditorMode) ?? .easy
+        self.fileRecords = try container.decodeIfPresent([String: StoredFileMetadataRecord].self, forKey: .fileRecords) ?? [:]
+        self.noteOrderByScope = try container.decodeIfPresent([String: [String]].self, forKey: .noteOrderByScope) ?? [:]
+        self.pinnedNotePaths = try container.decodeIfPresent([String].self, forKey: .pinnedNotePaths) ?? []
+        self.encryptionEnabled = try container.decodeIfPresent(Bool.self, forKey: .encryptionEnabled) ?? false
+        self.cloudSyncProvider = try container.decodeIfPresent(String.self, forKey: .cloudSyncProvider)
     }
 }
 

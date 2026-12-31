@@ -777,8 +777,12 @@ struct NoteEditorWorkspace: View {
             arguments: arguments,
             aiConfiguration: appState.aiConfiguration,
             aiClient: aiClient,
-            saveAttachment: { data, ext, name in
-                try attachmentManager.saveImageData(data, fileExtension: ext, preferredName: name)
+            saveAttachment: { [store] data, ext, name in
+                let path = try attachmentManager.saveImageData(data, fileExtension: ext, preferredName: name)
+                Task { @MainActor in
+                    store.refreshStoredFiles()
+                }
+                return path
             }
         )
 

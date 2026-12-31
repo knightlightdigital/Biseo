@@ -2,6 +2,15 @@
 
 All notable changes to **Biseo** are documented in this file.
 
+## [0.2.0] - 2026-12-30
+
+### Added
+- 10 popular VS Code color themes (17 built-in CSS theme variants) in **Settings → Appearance**:
+  - **Catppuccin** (Latte, Frappé, Macchiato, Mocha)
+  - **Tokyo Night**, **Dracula**, **Atom One Dark**, **Houston**, **Night Owl**, and **Matcha**
+  - **Ayu** (Dark, Mirage, Light), **Dainty** (Dark, Light), and **GitHub** (Dark, Light)
+- Search box and **All / Light / Dark** appearance filter in the Appearance settings screen.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

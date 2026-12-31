@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Dracula
+ * @theme-id: dracula
+ * @theme-author: Dracula Theme
+ * @theme-appearance: dark
+ * @theme-description: Iconic high-contrast dark theme with vibrant purple, pink, and cyan accents.
+ */
+
+:root {
+  --biseo-bg: #282A36;
+  --biseo-bg-secondary: #21222C;
+  --biseo-surface: #343746;
+  --biseo-border: #44475A;
+
+  --biseo-text: #F8F8F2;
+  --biseo-text-secondary: #D6D8E4;
+  --biseo-text-muted: #6272A4;
+
+  --biseo-accent: #BD93F9;
+  --biseo-accent-soft: #FF79C6;
+  --biseo-accent-contrast: #21222C;
+
+  --biseo-tag-bg: #3B3652;
+  --biseo-tag-text: #FF79C6;
+
+  --biseo-link: #8BE9FD;
+  --biseo-code-bg: #21222C;
+  --biseo-code-text: #F8F8F2;
+  --biseo-task-accent: #BD93F9;
+  --biseo-success: #50FA7B;
+  --biseo-warning: #FFB86C;
+  --biseo-danger: #FF5555;
+}

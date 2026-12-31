@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Catppuccin Frappé
+ * @theme-id: catppuccin-frappe
+ * @theme-author: Catppuccin
+ * @theme-appearance: dark
+ * @theme-description: Soft muted dark pastel palette with cool slate surfaces and mauve accents.
+ */
+
+:root {
+  --biseo-bg: #303446;
+  --biseo-bg-secondary: #292C3C;
+  --biseo-surface: #414559;
+  --biseo-border: #51576D;
+
+  --biseo-text: #C6D0F5;
+  --biseo-text-secondary: #B5BFE2;
+  --biseo-text-muted: #838BA7;
+
+  --biseo-accent: #CA9EE6;
+  --biseo-accent-soft: #BABBF1;
+  --biseo-accent-contrast: #232634;
+
+  --biseo-tag-bg: #413B56;
+  --biseo-tag-text: #CA9EE6;
+
+  --biseo-link: #8CAAEE;
+  --biseo-code-bg: #292C3C;
+  --biseo-code-text: #C6D0F5;
+  --biseo-task-accent: #CA9EE6;
+  --biseo-success: #A6D189;
+  --biseo-warning: #E5C890;
+  --biseo-danger: #E78284;
+}

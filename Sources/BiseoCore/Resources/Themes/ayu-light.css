@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Ayu Light
+ * @theme-id: ayu-light
+ * @theme-author: Ayu
+ * @theme-appearance: light
+ * @theme-description: Crisp minimalist light theme with warm tangerine and azure accents.
+ */
+
+:root {
+  --biseo-bg: #FAFAFA;
+  --biseo-bg-secondary: #F3F4F5;
+  --biseo-surface: #FFFFFF;
+  --biseo-border: #E1E4E8;
+
+  --biseo-text: #5C6166;
+  --biseo-text-secondary: #6C737A;
+  --biseo-text-muted: #8A9199;
+
+  --biseo-accent: #FF9940;
+  --biseo-accent-soft: #FA8D3E;
+  --biseo-accent-contrast: #FFFFFF;
+
+  --biseo-tag-bg: #FFF1E3;
+  --biseo-tag-text: #C76818;
+
+  --biseo-link: #399EE6;
+  --biseo-code-bg: #F3F4F5;
+  --biseo-code-text: #5C6166;
+  --biseo-task-accent: #FA8D3E;
+  --biseo-success: #86B300;
+  --biseo-warning: #F2AE49;
+  --biseo-danger: #F07171;
+}

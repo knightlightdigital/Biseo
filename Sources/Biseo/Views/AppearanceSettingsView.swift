@@ -3,8 +3,37 @@ import BiseoCore
 import SwiftUI
 
 struct AppearanceSettingsView: View {
+    private enum AppearanceFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case light = "Light"
+        case dark = "Dark"
+
+        var id: String { rawValue }
+    }
+
     @Environment(VaultStore.self) private var store
     @Environment(AppState.self) private var appState
+    @State private var appearanceFilter: AppearanceFilter = .all
+    @State private var searchQuery: String = ""
+
+    private var filteredThemes: [BiseoTheme] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return appState.availableThemes.filter { theme in
+            switch appearanceFilter {
+            case .all:
+                break
+            case .light:
+                guard theme.appearance == .light else { return false }
+            case .dark:
+                guard theme.appearance == .dark else { return false }
+            }
+
+            guard !query.isEmpty else { return true }
+            return theme.name.lowercased().contains(query)
+                || theme.author.lowercased().contains(query)
+                || theme.description.lowercased().contains(query)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -28,8 +57,38 @@ struct AppearanceSettingsView: View {
                 .controlSize(.small)
             }
 
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Filter themes...", text: $searchQuery)
+                        .textFieldStyle(.plain)
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+
+                Picker("Appearance", selection: $appearanceFilter) {
+                    ForEach(AppearanceFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 170)
+            }
+
             List {
-                ForEach(appState.availableThemes) { theme in
+                ForEach(filteredThemes) { theme in
                     let isSelected = appState.activeTheme.id == theme.id
                     Button {
                         appState.selectTheme(theme)

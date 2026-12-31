@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Catppuccin Macchiato
+ * @theme-id: catppuccin-macchiato
+ * @theme-author: Catppuccin
+ * @theme-appearance: dark
+ * @theme-description: Rich mid-dark pastel palette with deep indigo surfaces and mauve accents.
+ */
+
+:root {
+  --biseo-bg: #24273A;
+  --biseo-bg-secondary: #1E2030;
+  --biseo-surface: #363A4F;
+  --biseo-border: #494D64;
+
+  --biseo-text: #CAD3F5;
+  --biseo-text-secondary: #B8C0E0;
+  --biseo-text-muted: #8087A2;
+
+  --biseo-accent: #C6A0F6;
+  --biseo-accent-soft: #B7BDF8;
+  --biseo-accent-contrast: #181926;
+
+  --biseo-tag-bg: #36314D;
+  --biseo-tag-text: #C6A0F6;
+
+  --biseo-link: #8AADF4;
+  --biseo-code-bg: #1E2030;
+  --biseo-code-text: #CAD3F5;
+  --biseo-task-accent: #C6A0F6;
+  --biseo-success: #A6DA95;
+  --biseo-warning: #EED49F;
+  --biseo-danger: #ED8796;
+}

@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Tokyo Night
+ * @theme-id: tokyo-night
+ * @theme-author: Enkia
+ * @theme-appearance: dark
+ * @theme-description: Clean dark theme inspired by Tokyo's nighttime skyline with deep blues and neon purples.
+ */
+
+:root {
+  --biseo-bg: #1A1B26;
+  --biseo-bg-secondary: #16161E;
+  --biseo-surface: #24283B;
+  --biseo-border: #3B4261;
+
+  --biseo-text: #C0CAF5;
+  --biseo-text-secondary: #A9B1D6;
+  --biseo-text-muted: #565F89;
+
+  --biseo-accent: #7AA2F7;
+  --biseo-accent-soft: #BB9AF7;
+  --biseo-accent-contrast: #15161E;
+
+  --biseo-tag-bg: #292E42;
+  --biseo-tag-text: #7DCFFF;
+
+  --biseo-link: #7AA2F7;
+  --biseo-code-bg: #16161E;
+  --biseo-code-text: #C0CAF5;
+  --biseo-task-accent: #BB9AF7;
+  --biseo-success: #9ECE6A;
+  --biseo-warning: #E0AF68;
+  --biseo-danger: #F7768E;
+}

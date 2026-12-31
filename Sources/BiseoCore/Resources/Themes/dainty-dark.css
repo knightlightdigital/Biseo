@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Dainty Dark
+ * @theme-id: dainty-dark
+ * @theme-author: Alexander Teinum
+ * @theme-appearance: dark
+ * @theme-description: Sleek, minimal dark workspace with low visual noise and balanced cool neutrals.
+ */
+
+:root {
+  --biseo-bg: #1E2127;
+  --biseo-bg-secondary: #191B20;
+  --biseo-surface: #252931;
+  --biseo-border: #303540;
+
+  --biseo-text: #DCE0E8;
+  --biseo-text-secondary: #A9B1BE;
+  --biseo-text-muted: #6D7482;
+
+  --biseo-accent: #73A4E8;
+  --biseo-accent-soft: #8CB6EE;
+  --biseo-accent-contrast: #191B20;
+
+  --biseo-tag-bg: #273242;
+  --biseo-tag-text: #8CB6EE;
+
+  --biseo-link: #73A4E8;
+  --biseo-code-bg: #191B20;
+  --biseo-code-text: #DCE0E8;
+  --biseo-task-accent: #73A4E8;
+  --biseo-success: #86C18B;
+  --biseo-warning: #DFB775;
+  --biseo-danger: #DE7B84;
+}

@@ -7,6 +7,16 @@ Biseo uses **standard CSS custom properties (`:root { --biseo-*: ...; }`)** for 
 Located in [`Sources/BiseoCore/Resources/Themes/`](Sources/BiseoCore/Resources/Themes/):
 - **`biseo-hanji.css`** *(Default)* — Warm hanji paper (`#FAF8F4`), sumi charcoal (`#4F4C47`), and muted brass (`#C9AC86` / `#A6865B`) matching the Biseo icon.
 - **`biseo-sumi.css`** — Dark sumi charcoal (`#1E1D1B`) with warm brass (`#C9AC86`) accents.
+- **Catppuccin** — `catppuccin-latte.css` (Light), `catppuccin-frappe.css` (Dark), `catppuccin-macchiato.css` (Dark), `catppuccin-mocha.css` (Dark)
+- **Tokyo Night** — `tokyo-night.css` (Dark)
+- **Dracula** — `dracula.css` (Dark)
+- **Ayu** — `ayu-dark.css` (Dark), `ayu-mirage.css` (Dark), `ayu-light.css` (Light)
+- **Dainty** — `dainty-dark.css` (Dark), `dainty-light.css` (Light)
+- **GitHub Theme** — `github-dark.css` (Dark), `github-light.css` (Light)
+- **Atom One Dark** — `atom-one-dark.css` (Dark)
+- **Houston** — `houston.css` (Dark)
+- **Night Owl** — `night-owl.css` (Dark)
+- **Matcha** — `matcha.css` (Dark)
 
 ## Installing or Testing a Custom CSS Theme
 

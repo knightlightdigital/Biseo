@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Night Owl
+ * @theme-id: night-owl
+ * @theme-author: Sarah Drasner
+ * @theme-appearance: dark
+ * @theme-description: Deep midnight navy theme crafted for late-night sessions with soft cyan and lavender accents.
+ */
+
+:root {
+  --biseo-bg: #011627;
+  --biseo-bg-secondary: #01111D;
+  --biseo-surface: #0B2942;
+  --biseo-border: #1D3B53;
+
+  --biseo-text: #D6DEEB;
+  --biseo-text-secondary: #A6B8CC;
+  --biseo-text-muted: #637777;
+
+  --biseo-accent: #82AAFF;
+  --biseo-accent-soft: #C792EA;
+  --biseo-accent-contrast: #011627;
+
+  --biseo-tag-bg: #122D42;
+  --biseo-tag-text: #7FDBCA;
+
+  --biseo-link: #7FDBCA;
+  --biseo-code-bg: #01111D;
+  --biseo-code-text: #D6DEEB;
+  --biseo-task-accent: #82AAFF;
+  --biseo-success: #ADDB67;
+  --biseo-warning: #ECC48D;
+  --biseo-danger: #EF5350;
+}

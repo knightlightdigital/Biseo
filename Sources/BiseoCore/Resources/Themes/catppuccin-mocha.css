@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Catppuccin Mocha
+ * @theme-id: catppuccin-mocha
+ * @theme-author: Catppuccin
+ * @theme-appearance: dark
+ * @theme-description: Deepest Catppuccin dark pastel flavor with velvety charcoal and mauve accents.
+ */
+
+:root {
+  --biseo-bg: #1E1E2E;
+  --biseo-bg-secondary: #181825;
+  --biseo-surface: #313244;
+  --biseo-border: #45475A;
+
+  --biseo-text: #CDD6F4;
+  --biseo-text-secondary: #BAC2DE;
+  --biseo-text-muted: #7F849C;
+
+  --biseo-accent: #CBA6F7;
+  --biseo-accent-soft: #B4BEFE;
+  --biseo-accent-contrast: #11111B;
+
+  --biseo-tag-bg: #312B45;
+  --biseo-tag-text: #CBA6F7;
+
+  --biseo-link: #89B4FA;
+  --biseo-code-bg: #181825;
+  --biseo-code-text: #CDD6F4;
+  --biseo-task-accent: #CBA6F7;
+  --biseo-success: #A6E3A1;
+  --biseo-warning: #F9E2AF;
+  --biseo-danger: #F38BA8;
+}

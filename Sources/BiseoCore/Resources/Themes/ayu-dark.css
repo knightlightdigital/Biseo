@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Ayu Dark
+ * @theme-id: ayu-dark
+ * @theme-author: Ayu
+ * @theme-appearance: dark
+ * @theme-description: Modern minimalist dark theme with obsidian surfaces and warm amber accents.
+ */
+
+:root {
+  --biseo-bg: #0B0E14;
+  --biseo-bg-secondary: #0D1017;
+  --biseo-surface: #131721;
+  --biseo-border: #1E2430;
+
+  --biseo-text: #BFBDB6;
+  --biseo-text-secondary: #9A9891;
+  --biseo-text-muted: #565B66;
+
+  --biseo-accent: #E6B450;
+  --biseo-accent-soft: #FFB454;
+  --biseo-accent-contrast: #0B0E14;
+
+  --biseo-tag-bg: #221E15;
+  --biseo-tag-text: #E6B450;
+
+  --biseo-link: #39BAE6;
+  --biseo-code-bg: #11151C;
+  --biseo-code-text: #BFBDB6;
+  --biseo-task-accent: #E6B450;
+  --biseo-success: #7FD962;
+  --biseo-warning: #FFB454;
+  --biseo-danger: #D95757;
+}

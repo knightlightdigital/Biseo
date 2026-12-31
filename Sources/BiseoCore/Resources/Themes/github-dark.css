@@ -1,0 +1,33 @@
+/*
+ * @theme-name: GitHub Dark
+ * @theme-id: github-dark
+ * @theme-author: GitHub
+ * @theme-appearance: dark
+ * @theme-description: Official GitHub Primer dark palette with high legibility and crisp blue accents.
+ */
+
+:root {
+  --biseo-bg: #0D1117;
+  --biseo-bg-secondary: #161B22;
+  --biseo-surface: #1F242C;
+  --biseo-border: #30363D;
+
+  --biseo-text: #E6EDF3;
+  --biseo-text-secondary: #B1BAC4;
+  --biseo-text-muted: #7D8590;
+
+  --biseo-accent: #58A6FF;
+  --biseo-accent-soft: #79C0FF;
+  --biseo-accent-contrast: #0D1117;
+
+  --biseo-tag-bg: #1F3047;
+  --biseo-tag-text: #79C0FF;
+
+  --biseo-link: #58A6FF;
+  --biseo-code-bg: #161B22;
+  --biseo-code-text: #E6EDF3;
+  --biseo-task-accent: #58A6FF;
+  --biseo-success: #3FB950;
+  --biseo-warning: #D29922;
+  --biseo-danger: #F85149;
+}

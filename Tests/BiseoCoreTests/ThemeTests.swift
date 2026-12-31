@@ -70,4 +70,38 @@ struct ThemeTests {
         #expect(themes.contains { $0.id == "biseo-sumi" })
         #expect(themes.contains { $0.name == "Vault Sunset" && $0.accent.hexString == "#D96B43" })
     }
+
+    @Test("Bundles all popular VS Code color themes with distinct palettes and appearances")
+    func loadsBundledVSCodeThemes() throws {
+        let expected: [(id: String, appearance: ThemeAppearance)] = [
+            ("catppuccin-latte", .light),
+            ("catppuccin-frappe", .dark),
+            ("catppuccin-macchiato", .dark),
+            ("catppuccin-mocha", .dark),
+            ("tokyo-night", .dark),
+            ("dracula", .dark),
+            ("ayu-dark", .dark),
+            ("ayu-mirage", .dark),
+            ("ayu-light", .light),
+            ("dainty-dark", .dark),
+            ("dainty-light", .light),
+            ("github-dark", .dark),
+            ("github-light", .light),
+            ("atom-one-dark", .dark),
+            ("houston", .dark),
+            ("night-owl", .dark),
+            ("matcha", .dark),
+        ]
+
+        let themes = ThemeLibrary.loadAllThemes()
+        let byID = Dictionary(uniqueKeysWithValues: themes.map { ($0.id, $0) })
+
+        for item in expected {
+            let theme = try #require(byID[item.id], "Missing bundled theme: \(item.id)")
+            #expect(theme.isBuiltIn)
+            #expect(theme.appearance == item.appearance)
+            #expect(theme.background != BiseoTheme.defaultHanji.background)
+            #expect(theme.accent != BiseoTheme.defaultHanji.accent)
+        }
+    }
 }

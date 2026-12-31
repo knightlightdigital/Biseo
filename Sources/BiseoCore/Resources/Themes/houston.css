@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Houston
+ * @theme-id: houston
+ * @theme-author: Astro
+ * @theme-appearance: dark
+ * @theme-description: Space-inspired dark theme by Astro featuring cool cosmic slate, minty greens, and electric cyan.
+ */
+
+:root {
+  --biseo-bg: #17191E;
+  --biseo-bg-secondary: #23262D;
+  --biseo-surface: #2C303A;
+  --biseo-border: #343841;
+
+  --biseo-text: #EEF0F9;
+  --biseo-text-secondary: #BFC1C9;
+  --biseo-text-muted: #7F8494;
+
+  --biseo-accent: #4BF3C8;
+  --biseo-accent-soft: #54B9FF;
+  --biseo-accent-contrast: #17191E;
+
+  --biseo-tag-bg: #1F3634;
+  --biseo-tag-text: #4BF3C8;
+
+  --biseo-link: #54B9FF;
+  --biseo-code-bg: #23262D;
+  --biseo-code-text: #EEF0F9;
+  --biseo-task-accent: #4BF3C8;
+  --biseo-success: #23D18B;
+  --biseo-warning: #FFC368;
+  --biseo-danger: #DC3657;
+}

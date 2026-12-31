@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Dainty Light
+ * @theme-id: dainty-light
+ * @theme-author: Alexander Teinum
+ * @theme-appearance: light
+ * @theme-description: Refined minimal light workspace with soft neutral surfaces and restrained blue accents.
+ */
+
+:root {
+  --biseo-bg: #F7F8FA;
+  --biseo-bg-secondary: #EEF0F4;
+  --biseo-surface: #FFFFFF;
+  --biseo-border: #DDE1E8;
+
+  --biseo-text: #2B303A;
+  --biseo-text-secondary: #525966;
+  --biseo-text-muted: #848C9B;
+
+  --biseo-accent: #3B73C6;
+  --biseo-accent-soft: #5C8ED6;
+  --biseo-accent-contrast: #FFFFFF;
+
+  --biseo-tag-bg: #E6EFFA;
+  --biseo-tag-text: #2D5DA6;
+
+  --biseo-link: #3B73C6;
+  --biseo-code-bg: #EEF0F4;
+  --biseo-code-text: #2B303A;
+  --biseo-task-accent: #3B73C6;
+  --biseo-success: #3E8E5A;
+  --biseo-warning: #C48A2B;
+  --biseo-danger: #C94D58;
+}

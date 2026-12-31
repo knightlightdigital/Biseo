@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Ayu Mirage
+ * @theme-id: ayu-mirage
+ * @theme-author: Ayu
+ * @theme-appearance: dark
+ * @theme-description: Soft slate-blue dark variation of Ayu with golden apricot and sky-blue accents.
+ */
+
+:root {
+  --biseo-bg: #1F2430;
+  --biseo-bg-secondary: #191E2A;
+  --biseo-surface: #252B39;
+  --biseo-border: #323A4C;
+
+  --biseo-text: #CCCAC2;
+  --biseo-text-secondary: #A6A49C;
+  --biseo-text-muted: #707A8C;
+
+  --biseo-accent: #FFCC66;
+  --biseo-accent-soft: #FFD173;
+  --biseo-accent-contrast: #191E2A;
+
+  --biseo-tag-bg: #332E24;
+  --biseo-tag-text: #FFCC66;
+
+  --biseo-link: #73D0FF;
+  --biseo-code-bg: #191E2A;
+  --biseo-code-text: #CCCAC2;
+  --biseo-task-accent: #FFCC66;
+  --biseo-success: #87D96C;
+  --biseo-warning: #FFA759;
+  --biseo-danger: #F28779;
+}

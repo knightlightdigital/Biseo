@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Atom One Dark
+ * @theme-id: atom-one-dark
+ * @theme-author: Atom
+ * @theme-appearance: dark
+ * @theme-description: Classic Atom One Dark palette balancing cool slate grays with vivid sky-blue and violet accents.
+ */
+
+:root {
+  --biseo-bg: #282C34;
+  --biseo-bg-secondary: #21252B;
+  --biseo-surface: #2F343F;
+  --biseo-border: #3E4451;
+
+  --biseo-text: #ABB2BF;
+  --biseo-text-secondary: #9DA5B4;
+  --biseo-text-muted: #5C6370;
+
+  --biseo-accent: #61AFEF;
+  --biseo-accent-soft: #C678DD;
+  --biseo-accent-contrast: #21252B;
+
+  --biseo-tag-bg: #2C3645;
+  --biseo-tag-text: #61AFEF;
+
+  --biseo-link: #61AFEF;
+  --biseo-code-bg: #21252B;
+  --biseo-code-text: #ABB2BF;
+  --biseo-task-accent: #61AFEF;
+  --biseo-success: #98C379;
+  --biseo-warning: #E5C07B;
+  --biseo-danger: #E06C75;
+}

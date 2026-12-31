@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Catppuccin Latte
+ * @theme-id: catppuccin-latte
+ * @theme-author: Catppuccin
+ * @theme-appearance: light
+ * @theme-description: Soothing pastel light theme with warm cream surfaces and mauve accents.
+ */
+
+:root {
+  --biseo-bg: #EFF1F5;
+  --biseo-bg-secondary: #E6E9EF;
+  --biseo-surface: #FFFFFF;
+  --biseo-border: #CCD0DA;
+
+  --biseo-text: #4C4F69;
+  --biseo-text-secondary: #5C5F77;
+  --biseo-text-muted: #8C8FA1;
+
+  --biseo-accent: #8839EF;
+  --biseo-accent-soft: #7287FD;
+  --biseo-accent-contrast: #FFFFFF;
+
+  --biseo-tag-bg: #E6E0F5;
+  --biseo-tag-text: #6C2BD9;
+
+  --biseo-link: #1E66F5;
+  --biseo-code-bg: #E6E9EF;
+  --biseo-code-text: #4C4F69;
+  --biseo-task-accent: #8839EF;
+  --biseo-success: #40A02B;
+  --biseo-warning: #DF8E1D;
+  --biseo-danger: #D20F39;
+}

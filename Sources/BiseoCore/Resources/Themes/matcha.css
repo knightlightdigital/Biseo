@@ -1,0 +1,33 @@
+/*
+ * @theme-name: Matcha
+ * @theme-id: matcha
+ * @theme-author: Matcha Theme
+ * @theme-appearance: dark
+ * @theme-description: Calm earthy dark theme blending muted forest grays, matcha green, and warm rice-paper tones.
+ */
+
+:root {
+  --biseo-bg: #1D1F1B;
+  --biseo-bg-secondary: #161814;
+  --biseo-surface: #262923;
+  --biseo-border: #363A32;
+
+  --biseo-text: #E8DCC4;
+  --biseo-text-secondary: #C2BDAE;
+  --biseo-text-muted: #7F8478;
+
+  --biseo-accent: #7D9B76;
+  --biseo-accent-soft: #A4C49B;
+  --biseo-accent-contrast: #161814;
+
+  --biseo-tag-bg: #293326;
+  --biseo-tag-text: #A4C49B;
+
+  --biseo-link: #8FA8A0;
+  --biseo-code-bg: #161814;
+  --biseo-code-text: #E8DCC4;
+  --biseo-task-accent: #7D9B76;
+  --biseo-success: #A4C49B;
+  --biseo-warning: #C9B896;
+  --biseo-danger: #C97A73;
+}

@@ -1,0 +1,33 @@
+/*
+ * @theme-name: GitHub Light
+ * @theme-id: github-light
+ * @theme-author: GitHub
+ * @theme-appearance: light
+ * @theme-description: Official GitHub Primer light palette matching GitHub's clean web interface.
+ */
+
+:root {
+  --biseo-bg: #FFFFFF;
+  --biseo-bg-secondary: #F6F8FA;
+  --biseo-surface: #FFFFFF;
+  --biseo-border: #D0D7DE;
+
+  --biseo-text: #1F2328;
+  --biseo-text-secondary: #59636E;
+  --biseo-text-muted: #6E7781;
+
+  --biseo-accent: #0969DA;
+  --biseo-accent-soft: #218BFF;
+  --biseo-accent-contrast: #FFFFFF;
+
+  --biseo-tag-bg: #DDF4FF;
+  --biseo-tag-text: #0969DA;
+
+  --biseo-link: #0969DA;
+  --biseo-code-bg: #F6F8FA;
+  --biseo-code-text: #1F2328;
+  --biseo-task-accent: #0969DA;
+  --biseo-success: #1A7F37;
+  --biseo-warning: #9A6700;
+  --biseo-danger: #CF222E;
+}

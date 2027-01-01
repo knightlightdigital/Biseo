@@ -31,6 +31,10 @@ public enum BiseoBlockType: String, Sendable {
 /// plus a lightweight syntax highlighter for Pro Mode.
 @MainActor
 public enum MarkdownRichTextConverter {
+    /// Posted on the main queue when a remote hotlinked image finishes loading into memory.
+    /// `notification.object` is the `String` URL that loaded.
+    public nonisolated static let remoteImageDidLoadNotification = Notification.Name("biseo.remoteImageDidLoad")
+
     public static let bodyFont = NSFont.systemFont(ofSize: 15, weight: .regular)
     public static let boldFont = NSFont.systemFont(ofSize: 15, weight: .bold)
     public static let italicFont = NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)
@@ -180,7 +184,14 @@ public enum MarkdownRichTextConverter {
         let attachment = NSTextAttachment()
         var loadedImage: NSImage?
 
-        if let vaultRootURL {
+        let lower = relativePath.lowercased()
+        if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
+            if let cached = RemoteImageLoader.shared.cachedImage(for: relativePath) {
+                loadedImage = cached
+            } else {
+                RemoteImageLoader.shared.loadIfNeeded(urlString: relativePath)
+            }
+        } else if let vaultRootURL {
             let fileURL = vaultRootURL.appendingPathComponent(relativePath)
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 loadedImage = NSImage(contentsOf: fileURL)
@@ -188,17 +199,7 @@ public enum MarkdownRichTextConverter {
         }
 
         if let image = loadedImage {
-            let maxWidth: CGFloat = 560
-            let size = image.size
-            if size.width > maxWidth && size.width > 0 {
-                let scale = maxWidth / size.width
-                let scaledSize = NSSize(width: maxWidth, height: size.height * scale)
-                image.size = scaledSize
-                attachment.bounds = NSRect(origin: .zero, size: scaledSize)
-            } else if size.width > 0 && size.height > 0 {
-                attachment.bounds = NSRect(origin: .zero, size: size)
-            }
-            attachment.image = image
+            applyScaledImage(image, to: attachment)
         } else {
             let placeholder = NSImage(systemSymbolName: "photo", accessibilityDescription: alt) ?? NSImage(size: NSSize(width: 48, height: 48))
             attachment.image = placeholder
@@ -211,6 +212,48 @@ public enum MarkdownRichTextConverter {
             .biseoBlockType: BiseoBlockType.paragraph.rawValue
         ], range: NSRange(location: 0, length: attrString.length))
         return attrString
+    }
+
+    /// Updates any in-place `NSTextAttachment` matching `loadedURL` after an async hotlinked image finishes loading.
+    @MainActor
+    public static func refreshRemoteImageAttachments(in textView: NSTextView, loadedURL: String) {
+        guard let storage = textView.textStorage,
+              let image = RemoteImageLoader.shared.cachedImage(for: loadedURL) else {
+            return
+        }
+
+        var updatedRanges: [NSRange] = []
+        storage.enumerateAttribute(.biseoImageRelativePath, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
+            guard let path = value as? String, path == loadedURL else { return }
+            if let attachment = storage.attribute(.attachment, at: range.location, effectiveRange: nil) as? NSTextAttachment {
+                applyScaledImage(image, to: attachment)
+                updatedRanges.append(range)
+            }
+        }
+
+        guard !updatedRanges.isEmpty else { return }
+        if let layoutManager = textView.layoutManager {
+            for range in updatedRanges {
+                layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                layoutManager.invalidateDisplay(forCharacterRange: range)
+            }
+        }
+        textView.needsDisplay = true
+    }
+
+    private static func applyScaledImage(_ image: NSImage, to attachment: NSTextAttachment) {
+        let maxWidth: CGFloat = 560
+        let copy = (image.copy() as? NSImage) ?? image
+        let size = copy.size
+        if size.width > maxWidth && size.width > 0 {
+            let scale = maxWidth / size.width
+            let scaledSize = NSSize(width: maxWidth, height: size.height * scale)
+            copy.size = scaledSize
+            attachment.bounds = NSRect(origin: .zero, size: scaledSize)
+        } else if size.width > 0 && size.height > 0 {
+            attachment.bounds = NSRect(origin: .zero, size: size)
+        }
+        attachment.image = copy
     }
 
     public static func makeVideoAttachmentString(title: String, relativePath: String, vaultRootURL: URL?) -> NSAttributedString {
@@ -697,5 +740,67 @@ public enum MarkdownRichTextConverter {
         }
 
         storage.endEditing()
+    }
+}
+
+/// In-memory cache and async loader for hotlinked remote images (never persists remote images to disk).
+private final class RemoteImageLoader: @unchecked Sendable {
+    static let shared = RemoteImageLoader()
+
+    private let cache = NSCache<NSString, NSImage>()
+    private let lock = NSLock()
+    private var inFlight: Set<String> = []
+
+    private init() {
+        cache.countLimit = 64
+    }
+
+    func cachedImage(for urlString: String) -> NSImage? {
+        cache.object(forKey: urlString as NSString)
+    }
+
+    func loadIfNeeded(urlString: String) {
+        guard let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            return
+        }
+
+        let shouldStart: Bool = lock.withLock {
+            if cache.object(forKey: urlString as NSString) != nil || inFlight.contains(urlString) {
+                return false
+            }
+            inFlight.insert(urlString)
+            return true
+        }
+        guard shouldStart else { return }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            guard let self else { return }
+            defer {
+                _ = self.lock.withLock {
+                    self.inFlight.remove(urlString)
+                }
+            }
+
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let data,
+                  let image = NSImage(data: data) else {
+                return
+            }
+
+            self.cache.setObject(image, forKey: urlString as NSString)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(
+                    name: MarkdownRichTextConverter.remoteImageDidLoadNotification,
+                    object: urlString
+                )
+            }
+        }.resume()
     }
 }

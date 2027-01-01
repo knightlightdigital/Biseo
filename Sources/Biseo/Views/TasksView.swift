@@ -61,6 +61,25 @@ struct TasksView: View {
 
                 Spacer()
 
+                if appState.isRemindersPluginEnabled {
+                    Button {
+                        appState.syncReminders(using: store)
+                    } label: {
+                        if appState.isRemindersSyncing {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Syncing...")
+                            }
+                        } else {
+                            Label("Sync Reminders", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(appState.isRemindersSyncing)
+                    .help(appState.lastRemindersSyncReport?.summaryText ?? "Sync tasks with macOS Reminders.app")
+                }
+
                 Picker("Status", selection: $statusFilter) {
                     ForEach(TaskStatusFilter.allCases, id: \.self) { filter in
                         Text(filter.rawValue).tag(filter)

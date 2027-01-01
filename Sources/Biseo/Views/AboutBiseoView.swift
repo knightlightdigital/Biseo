@@ -15,7 +15,7 @@ struct AboutBiseoView: View {
             }
             return "Version \(shortVersion)"
         }
-        return "Version 0.2.5"
+        return "Version 0.2.6"
     }
 
     private var logoImage: NSImage? {

@@ -10,10 +10,12 @@ public enum PaletteAppAction: Sendable {
     case toggleInspector
     case toggleProSplitPreview
     case openAskAISheet
+    case openUnsplashPicker
     case openSettings
     case importMarkdown
     case importFiles
     case refreshVault
+    case syncReminders
     case insertMarkdownInActiveNote(String)
     case insertImageInActiveNote(relativePath: String, alt: String)
 }

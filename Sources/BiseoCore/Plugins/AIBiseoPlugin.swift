@@ -13,7 +13,10 @@ public struct AIBiseoPlugin: BiseoPlugin {
         name: "Biseo AI",
         version: "1.0.0",
         summary: "Generate text, quotes, images, videos, summaries, and tasks using your configured AI provider.",
-        author: "Biseo"
+        author: "Biseo",
+        systemImage: "sparkles",
+        isCore: false,
+        isBuiltIn: true
     )
 
     public init() {}

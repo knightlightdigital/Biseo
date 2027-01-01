@@ -16,6 +16,7 @@ public enum SlashFormatAction: String, Equatable, Sendable {
     case wikiLinkPrompt
     case externalLinkPrompt
     case imagePicker
+    case unsplashPicker
 }
 
 /// Execution context supplied to a slash command handler when triggered inside a note.

@@ -9,7 +9,10 @@ public struct CoreBiseoPlugin: BiseoPlugin {
         name: "Biseo Core",
         version: "1.0.0",
         summary: "Built-in Markdown formatting slash commands and workspace navigation palette commands.",
-        author: "Biseo"
+        author: "Biseo",
+        systemImage: "square.grid.2x2",
+        isCore: true,
+        isBuiltIn: true
     )
 
     public init() {}
@@ -457,11 +460,11 @@ public struct CoreBiseoPlugin: BiseoPlugin {
         registrar.registerPaletteCommand(PaletteCommandDefinition(
             id: "\(Self.pluginID).palette.settings",
             title: "Open Settings...",
-            subtitle: "Configure Vault, Appearance, and AI API keys",
+            subtitle: "Configure Vault, Appearance, and Plugins",
             category: "App",
             systemImage: "gearshape",
             shortcutHint: "⌘,",
-            keywords: ["preferences", "ai", "theme", "keys", "plugins"],
+            keywords: ["preferences", "ai", "brave", "theme", "keys", "plugins"],
             pluginID: Self.pluginID,
             handler: { ctx in
                 await MainActor.run { ctx.performAppAction(.openSettings) }

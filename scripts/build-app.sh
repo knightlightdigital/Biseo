@@ -128,6 +128,10 @@ ${ICON_PLIST_ENTRY}
     <string>Copyright © 2026 David Knighton, Knightlight Digital LLC. PolyForm Noncommercial License 1.0.0.</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Biseo uses Reminders access when the Apple Reminders plugin is enabled to sync tasks two-way between your Markdown notes and macOS Reminders.app.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>Biseo uses Reminders access when the Apple Reminders plugin is enabled to sync tasks two-way between your Markdown notes and macOS Reminders.app.</string>
 </dict>
 </plist>
 EOF

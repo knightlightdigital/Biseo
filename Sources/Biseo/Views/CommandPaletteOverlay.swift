@@ -131,7 +131,7 @@ struct CommandPaletteOverlay: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Text(
-                        appState.isAIConfigured
+                        appState.isAIPluginActive
                             ? "Try searching for \"New Note\", \"AI\", \"Mode\", or \"Settings\"."
                             : "Try searching for \"New Note\", \"Mode\", \"Tasks\", or \"Settings\"."
                     )
@@ -379,8 +379,12 @@ struct CommandPaletteOverlay: View {
         case .toggleProSplitPreview:
             appState.showProSplitPreview.toggle()
         case .openAskAISheet:
-            if appState.isAIConfigured && appState.selectedNotePath != nil {
+            if appState.isAIPluginActive && appState.selectedNotePath != nil {
                 appState.showAskAISheet = true
+            }
+        case .openUnsplashPicker:
+            if appState.isPluginEnabled(UnsplashBiseoPlugin.pluginID) && appState.selectedNotePath != nil {
+                appState.showUnsplashPickerSheet = true
             }
         case .openSettings:
             openSettings()
@@ -390,6 +394,8 @@ struct CommandPaletteOverlay: View {
             appState.triggerFileVaultImport(using: store)
         case .refreshVault:
             store.refreshAll()
+        case .syncReminders:
+            appState.syncReminders(using: store)
         case .insertMarkdownInActiveNote(let markdown):
             appState.activeEditorInsertMarkdown?(markdown)
         case .insertImageInActiveNote(let relativePath, let alt):

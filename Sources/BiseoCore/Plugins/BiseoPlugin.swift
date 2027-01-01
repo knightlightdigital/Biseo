@@ -7,19 +7,28 @@ public struct BiseoPluginManifest: Equatable, Identifiable, Sendable {
     public let version: String
     public let summary: String
     public let author: String
+    public let systemImage: String
+    public let isCore: Bool
+    public let isBuiltIn: Bool
 
     public init(
         id: String,
         name: String,
         version: String,
         summary: String,
-        author: String = "Biseo"
+        author: String = "Biseo",
+        systemImage: String = "puzzlepiece.extension",
+        isCore: Bool = false,
+        isBuiltIn: Bool = true
     ) {
         self.id = id
         self.name = name
         self.version = version
         self.summary = summary
         self.author = author
+        self.systemImage = systemImage
+        self.isCore = isCore
+        self.isBuiltIn = isBuiltIn
     }
 }
 

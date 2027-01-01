@@ -23,6 +23,20 @@ public final class BiseoPluginManager: BiseoPluginRegistrar, @unchecked Sendable
         return manifests
     }
 
+    public func isRegistered(pluginID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return manifests.contains { $0.id == pluginID }
+    }
+
+    public func slashCommands(forPluginID pluginID: String) -> [SlashCommandDefinition] {
+        slashCommands.allCommands().filter { $0.pluginID == pluginID }
+    }
+
+    public func paletteCommands(forPluginID pluginID: String) -> [PaletteCommandDefinition] {
+        paletteCommands.allCommands(hasActiveNote: true).filter { $0.pluginID == pluginID }
+    }
+
     /// Registers a `BiseoPlugin` and invokes its `register(into:)` hook.
     public func register(_ plugin: any BiseoPlugin) {
         lock.lock()

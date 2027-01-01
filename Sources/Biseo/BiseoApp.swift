@@ -23,6 +23,7 @@ struct BiseoApp: App {
                     if appState.selectedNotePath == nil {
                         appState.selectedNotePath = store.notes.first?.relativePath
                     }
+                    appState.configureRemindersAutoSync(using: store)
                 }
         }
         .windowToolbarStyle(.unified)
@@ -96,7 +97,7 @@ struct BiseoApp: App {
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
 
-                if appState.isAIConfigured {
+                if appState.isAIPluginActive {
                     Button("Ask AI to Write...") {
                         if appState.selectedNotePath != nil {
                             appState.showAskAISheet = true
@@ -163,12 +164,12 @@ struct SettingsView: View {
                     Label("Appearance", systemImage: "paintpalette")
                 }
 
-            AISettingsView()
+            PluginsSettingsView()
                 .tabItem {
-                    Label("AI Agent", systemImage: "sparkles")
+                    Label("Plugins", systemImage: "puzzlepiece.extension")
                 }
         }
-        .frame(width: 580, height: 540)
+        .frame(width: 760, height: 560)
     }
 
     private var vaultSettingsTab: some View {

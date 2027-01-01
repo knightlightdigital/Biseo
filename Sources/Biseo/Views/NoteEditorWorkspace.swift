@@ -164,6 +164,13 @@ struct NoteEditorWorkspace: View {
                 }
             )
         }
+        .sheet(isPresented: $state.showUnsplashPickerSheet) {
+            UnsplashPickerSheet(
+                onInsertMarkdown: { markdown in
+                    insertAIGeneratedMarkdown(markdown, placement: .atCursor)
+                }
+            )
+        }
     }
 
     // MARK: - Header Bar
@@ -355,7 +362,7 @@ struct NoteEditorWorkspace: View {
                 .controlSize(.small)
                 .help("Insert an image (automatically stored in attachments/)")
 
-                if appState.isAIConfigured {
+                if appState.isAIPluginActive {
                     Button {
                         appState.showAskAISheet = true
                     } label: {
@@ -832,6 +839,8 @@ struct NoteEditorWorkspace: View {
                 presentExternalLinkSheet()
             case .imagePicker:
                 insertImageViaPanel()
+            case .unsplashPicker:
+                appState.showUnsplashPickerSheet = true
             }
         case .message(let msg):
             appState.commandStatusMessage = msg
@@ -1068,12 +1077,28 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
         var isUpdatingFromUser = false
         var lastSyncedMarkdown = ""
         private var videoPlayerViews: [String: AVPlayerView] = [:]
+        private nonisolated(unsafe) var remoteImageObserver: NSObjectProtocol?
 
         init(parent: EasyMarkdownEditorRepresentable) {
             self.parent = parent
+            super.init()
+            remoteImageObserver = NotificationCenter.default.addObserver(
+                forName: MarkdownRichTextConverter.remoteImageDidLoadNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let urlString = notification.object as? String else { return }
+                Task { @MainActor [weak self] in
+                    guard let textView = self?.textView else { return }
+                    MarkdownRichTextConverter.refreshRemoteImageAttachments(in: textView, loadedURL: urlString)
+                }
+            }
         }
 
         deinit {
+            if let observer = remoteImageObserver {
+                NotificationCenter.default.removeObserver(observer)
+            }
             let views = videoPlayerViews
             Task { @MainActor in
                 for playerView in views.values {
@@ -1084,6 +1109,10 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
         }
 
         func teardown() {
+            if let observer = remoteImageObserver {
+                NotificationCenter.default.removeObserver(observer)
+                remoteImageObserver = nil
+            }
             for playerView in videoPlayerViews.values {
                 playerView.player?.pause()
                 playerView.removeFromSuperview()
@@ -1803,6 +1832,10 @@ final class BiseoImageDropTextView: NSTextView {
 private struct AttributedTextPreview: NSViewRepresentable {
     let attributedString: NSAttributedString
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSTextView {
         let tv = NSTextView()
         tv.isEditable = false
@@ -1813,10 +1846,39 @@ private struct AttributedTextPreview: NSViewRepresentable {
         tv.isHorizontallyResizable = false
         tv.textContainer?.widthTracksTextView = true
         tv.textStorage?.setAttributedString(attributedString)
+        context.coordinator.attach(to: tv)
         return tv
     }
 
     func updateNSView(_ tv: NSTextView, context: Context) {
         tv.textStorage?.setAttributedString(attributedString)
+    }
+
+    @MainActor
+    final class Coordinator {
+        private weak var textView: NSTextView?
+        private nonisolated(unsafe) var observer: NSObjectProtocol?
+
+        func attach(to textView: NSTextView) {
+            self.textView = textView
+            guard observer == nil else { return }
+            observer = NotificationCenter.default.addObserver(
+                forName: MarkdownRichTextConverter.remoteImageDidLoadNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let urlString = notification.object as? String else { return }
+                Task { @MainActor [weak self] in
+                    guard let tv = self?.textView else { return }
+                    MarkdownRichTextConverter.refreshRemoteImageAttachments(in: tv, loadedURL: urlString)
+                }
+            }
+        }
+
+        deinit {
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
     }
 }

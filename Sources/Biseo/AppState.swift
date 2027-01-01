@@ -24,11 +24,26 @@ final class AppState {
     var showInspector: Bool = true
     var importAlertMessage: String?
     var aiConfiguration: AIAgentConfiguration = AIAgentSettingsStore.loadConfiguration()
+    var braveSearchConfiguration: BraveSearchConfiguration = BraveSearchSettingsStore.loadConfiguration()
+    var unsplashConfiguration: UnsplashConfiguration = UnsplashSettingsStore.loadConfiguration()
+    var remindersConfiguration: RemindersConfiguration = RemindersSettingsStore.loadConfiguration()
+    let remindersBackend: any RemindersBackend = EventKitRemindersBackend()
+    var remindersAuthState: RemindersAuthorizationState = .notDetermined
+    var remindersLists: [RemindersList] = []
+    var isRemindersSyncing: Bool = false
+    var lastRemindersSyncReport: RemindersSyncReport?
+    var remindersStatusMessage: String?
+    var remindersStatusIsError: Bool = false
     var showAskAISheet: Bool = false
+    var showUnsplashPickerSheet: Bool = false
     var showCommandPalette: Bool = false
     var apiKeyRevision: Int = 0
+    var pluginRevision: Int = 0
     let apiKeyStorage: APIKeyStorage = DefaultAPIKeyStorage()
+    let pluginSettingsStore: PluginSettingsStore = PluginSettingsStore()
     let pluginManager: BiseoPluginManager = BiseoPluginManager.makeDefault(includeAI: false)
+    var pluginEnabledStates: [String: Bool] = [:]
+    var customPlugins: [CustomPluginDefinition] = []
 
     /// Callbacks bound by the currently active `NoteEditorWorkspace` so palette commands
     /// can insert generated Markdown or images directly at the cursor.
@@ -50,14 +65,20 @@ final class AppState {
     private nonisolated(unsafe) var appearanceObservation: NSKeyValueObservation?
     @ObservationIgnored
     private nonisolated(unsafe) var distributedAppearanceObserver: NSObjectProtocol?
+    @ObservationIgnored
+    private var remindersAutoSyncTask: Task<Void, Never>?
 
     init() {
+        pluginEnabledStates = pluginSettingsStore.loadEnabledStates()
+        customPlugins = pluginSettingsStore.loadCustomPlugins()
+        remindersAuthState = remindersBackend.authorizationStatus()
         reloadThemes(vaultRootURL: nil)
         startObservingSystemAppearance()
-        syncAIPluginRegistration()
+        syncAllPlugins()
     }
 
     deinit {
+        remindersAutoSyncTask?.cancel()
         appearanceObservation?.invalidate()
         if let observer = distributedAppearanceObserver {
             DistributedNotificationCenter.default().removeObserver(observer)
@@ -236,23 +257,394 @@ final class AppState {
         }
     }
 
-    var isAIConfigured: Bool {
-        _ = apiKeyRevision
-        return aiConfiguration.isConfigured(using: apiKeyStorage)
+    // MARK: - Plugin Lifecycle Management
+
+    /// All optional plugins (built-in optional plugins + user-added custom plugins).
+    /// Kept cleanly separated from `CoreBiseoPlugin` core features.
+    var optionalPluginManifests: [BiseoPluginManifest] {
+        _ = pluginRevision
+        return [
+            AIBiseoPlugin().manifest,
+            BraveSearchBiseoPlugin().manifest,
+            UnsplashBiseoPlugin().manifest,
+            RemindersBiseoPlugin().manifest
+        ] + customPlugins.map(\.manifest)
     }
 
-    func syncAIPluginRegistration() {
-        if isAIConfigured {
+    func isPluginEnabled(_ pluginID: String) -> Bool {
+        _ = pluginRevision
+        if let explicit = pluginEnabledStates[pluginID] {
+            return explicit
+        }
+        if pluginID == AIBiseoPlugin.pluginID {
+            return isAIConfigured
+        }
+        if pluginID == BraveSearchBiseoPlugin.pluginID {
+            return isBraveSearchConfigured
+        }
+        if pluginID == UnsplashBiseoPlugin.pluginID {
+            return isUnsplashConfigured
+        }
+        if pluginID == RemindersBiseoPlugin.pluginID {
+            return remindersAuthState.isAuthorized
+        }
+        return true
+    }
+
+    func setPluginEnabled(_ enabled: Bool, for pluginID: String) {
+        pluginEnabledStates[pluginID] = enabled
+        pluginSettingsStore.setPluginEnabled(enabled, for: pluginID)
+        syncAllPlugins()
+    }
+
+    func syncAllPlugins() {
+        // 1. Biseo AI Plugin
+        if isAIPluginActive {
             pluginManager.register(AIBiseoPlugin())
         } else {
             pluginManager.unregister(pluginID: AIBiseoPlugin.pluginID)
             showAskAISheet = false
         }
+
+        // 2. Brave Search Plugin
+        if isPluginEnabled(BraveSearchBiseoPlugin.pluginID) {
+            let storage = apiKeyStorage
+            let bravePlugin = BraveSearchBiseoPlugin(
+                client: BraveSearchClient(keyStorage: storage),
+                configurationProvider: { BraveSearchSettingsStore.loadConfiguration() }
+            )
+            pluginManager.register(bravePlugin)
+        } else {
+            pluginManager.unregister(pluginID: BraveSearchBiseoPlugin.pluginID)
+        }
+
+        // 3. Unsplash Plugin
+        if isPluginEnabled(UnsplashBiseoPlugin.pluginID) {
+            let storage = apiKeyStorage
+            let unsplashPlugin = UnsplashBiseoPlugin(
+                client: UnsplashClient(keyStorage: storage),
+                configurationProvider: { UnsplashSettingsStore.loadConfiguration() }
+            )
+            pluginManager.register(unsplashPlugin)
+        } else {
+            pluginManager.unregister(pluginID: UnsplashBiseoPlugin.pluginID)
+            showUnsplashPickerSheet = false
+        }
+
+        // 4. Apple Reminders Plugin
+        if isPluginEnabled(RemindersBiseoPlugin.pluginID) {
+            let backend = remindersBackend
+            let remindersPlugin = RemindersBiseoPlugin(
+                backend: backend,
+                configurationProvider: { RemindersSettingsStore.loadConfiguration() }
+            )
+            pluginManager.register(remindersPlugin)
+        } else {
+            pluginManager.unregister(pluginID: RemindersBiseoPlugin.pluginID)
+            remindersAutoSyncTask?.cancel()
+            remindersAutoSyncTask = nil
+        }
+
+        // 4. User-added Custom Plugins
+        for custom in customPlugins {
+            if isPluginEnabled(custom.id) {
+                pluginManager.register(CustomBiseoPlugin(definition: custom))
+            } else {
+                pluginManager.unregister(pluginID: custom.id)
+            }
+        }
+
+        pluginRevision += 1
+    }
+
+    func addCustomPlugin(_ definition: CustomPluginDefinition) throws {
+        var updated = customPlugins
+        updated.removeAll { $0.id == definition.id }
+        updated.append(definition)
+        try pluginSettingsStore.saveCustomPlugins(updated)
+        customPlugins = updated
+        pluginEnabledStates[definition.id] = true
+        pluginSettingsStore.setPluginEnabled(true, for: definition.id)
+        syncAllPlugins()
+    }
+
+    func updateCustomPlugin(_ definition: CustomPluginDefinition) throws {
+        var updated = customPlugins
+        if let idx = updated.firstIndex(where: { $0.id == definition.id }) {
+            updated[idx] = definition
+        } else {
+            updated.append(definition)
+        }
+        try pluginSettingsStore.saveCustomPlugins(updated)
+        customPlugins = updated
+        syncAllPlugins()
+    }
+
+    func importCustomPlugin(from url: URL) throws -> CustomPluginDefinition {
+        let imported = try pluginSettingsStore.importCustomPlugin(from: url)
+        customPlugins = pluginSettingsStore.loadCustomPlugins()
+        pluginEnabledStates = pluginSettingsStore.loadEnabledStates()
+        syncAllPlugins()
+        return imported
+    }
+
+    func removeCustomPlugin(id: String) throws {
+        pluginManager.unregister(pluginID: id)
+        var updated = customPlugins
+        updated.removeAll { $0.id == id }
+        try pluginSettingsStore.saveCustomPlugins(updated)
+        customPlugins = updated
+        pluginEnabledStates.removeValue(forKey: id)
+        pluginSettingsStore.removeEnabledState(for: id)
+        try? apiKeyStorage.deleteAPIKey(for: PluginSettingsStore.keychainAccount(forCustomPluginID: id))
+        syncAllPlugins()
+    }
+
+    func loadCustomPluginAPIKey(for pluginID: String) -> String? {
+        try? apiKeyStorage.loadAPIKey(for: PluginSettingsStore.keychainAccount(forCustomPluginID: pluginID))
+    }
+
+    func hasCustomPluginAPIKey(for pluginID: String) -> Bool {
+        _ = apiKeyRevision
+        guard let key = loadCustomPluginAPIKey(for: pluginID) else { return false }
+        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func saveCustomPluginAPIKey(_ key: String, for pluginID: String) throws {
+        try apiKeyStorage.saveAPIKey(key, for: PluginSettingsStore.keychainAccount(forCustomPluginID: pluginID))
+        apiKeyRevision += 1
+    }
+
+    func deleteCustomPluginAPIKey(for pluginID: String) throws {
+        try apiKeyStorage.deleteAPIKey(for: PluginSettingsStore.keychainAccount(forCustomPluginID: pluginID))
+        apiKeyRevision += 1
+    }
+
+    // MARK: - AI Plugin Configuration
+
+    var isAIConfigured: Bool {
+        _ = apiKeyRevision
+        return aiConfiguration.isConfigured(using: apiKeyStorage)
+    }
+
+    var isAIPluginActive: Bool {
+        isPluginEnabled(AIBiseoPlugin.pluginID) && isAIConfigured
+    }
+
+    func syncAIPluginRegistration() {
+        syncAllPlugins()
     }
 
     func saveAIConfiguration() {
         AIAgentSettingsStore.saveConfiguration(aiConfiguration)
-        syncAIPluginRegistration()
+        syncAllPlugins()
+    }
+
+    // MARK: - Brave Search Plugin Configuration
+
+    var isBraveSearchConfigured: Bool {
+        _ = apiKeyRevision
+        return braveSearchConfiguration.isConfigured(using: apiKeyStorage)
+    }
+
+    var isBraveSearchPluginActive: Bool {
+        isPluginEnabled(BraveSearchBiseoPlugin.pluginID) && isBraveSearchConfigured
+    }
+
+    func saveBraveSearchConfiguration() {
+        BraveSearchSettingsStore.saveConfiguration(braveSearchConfiguration)
+        syncAllPlugins()
+    }
+
+    func loadBraveSearchAPIKey() -> String? {
+        try? apiKeyStorage.loadAPIKey(for: BraveSearchSettingsStore.apiKeyAccount)
+    }
+
+    func hasBraveSearchAPIKey() -> Bool {
+        _ = apiKeyRevision
+        guard let key = loadBraveSearchAPIKey() else { return false }
+        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func saveBraveSearchAPIKey(_ key: String) throws {
+        try apiKeyStorage.saveAPIKey(key, for: BraveSearchSettingsStore.apiKeyAccount)
+        apiKeyRevision += 1
+        let nonEmpty = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if nonEmpty && pluginEnabledStates[BraveSearchBiseoPlugin.pluginID] == nil {
+            pluginEnabledStates[BraveSearchBiseoPlugin.pluginID] = true
+            pluginSettingsStore.setPluginEnabled(true, for: BraveSearchBiseoPlugin.pluginID)
+        }
+        syncAllPlugins()
+    }
+
+    func deleteBraveSearchAPIKey() throws {
+        try apiKeyStorage.deleteAPIKey(for: BraveSearchSettingsStore.apiKeyAccount)
+        apiKeyRevision += 1
+        syncAllPlugins()
+    }
+
+    // MARK: - Unsplash Plugin Configuration
+
+    var isUnsplashConfigured: Bool {
+        _ = apiKeyRevision
+        return unsplashConfiguration.isConfigured(using: apiKeyStorage)
+    }
+
+    var isUnsplashPluginActive: Bool {
+        isPluginEnabled(UnsplashBiseoPlugin.pluginID) && isUnsplashConfigured
+    }
+
+    func saveUnsplashConfiguration() {
+        UnsplashSettingsStore.saveConfiguration(unsplashConfiguration)
+        syncAllPlugins()
+    }
+
+    func loadUnsplashAccessKey() -> String? {
+        try? apiKeyStorage.loadAPIKey(for: UnsplashSettingsStore.apiKeyAccount)
+    }
+
+    func hasUnsplashAccessKey() -> Bool {
+        _ = apiKeyRevision
+        guard let key = loadUnsplashAccessKey() else { return false }
+        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func saveUnsplashAccessKey(_ key: String) throws {
+        try apiKeyStorage.saveAPIKey(key, for: UnsplashSettingsStore.apiKeyAccount)
+        apiKeyRevision += 1
+        let nonEmpty = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if nonEmpty && pluginEnabledStates[UnsplashBiseoPlugin.pluginID] == nil {
+            pluginEnabledStates[UnsplashBiseoPlugin.pluginID] = true
+            pluginSettingsStore.setPluginEnabled(true, for: UnsplashBiseoPlugin.pluginID)
+        }
+        syncAllPlugins()
+    }
+
+    func deleteUnsplashAccessKey() throws {
+        try apiKeyStorage.deleteAPIKey(for: UnsplashSettingsStore.apiKeyAccount)
+        apiKeyRevision += 1
+        syncAllPlugins()
+    }
+
+    // MARK: - Apple Reminders Plugin Configuration & Sync
+
+    var isRemindersPluginEnabled: Bool {
+        isPluginEnabled(RemindersBiseoPlugin.pluginID)
+    }
+
+    var isRemindersPluginActive: Bool {
+        isRemindersPluginEnabled && remindersAuthState.isAuthorized
+    }
+
+    func saveRemindersConfiguration(vaultStore: VaultStore? = nil) {
+        RemindersSettingsStore.saveConfiguration(remindersConfiguration)
+        syncAllPlugins()
+        if let vaultStore {
+            configureRemindersAutoSync(using: vaultStore)
+        }
+    }
+
+    func refreshRemindersAuthorizationAndLists() {
+        remindersAuthState = remindersBackend.authorizationStatus()
+        guard remindersAuthState.isAuthorized else {
+            remindersLists = []
+            return
+        }
+        let backend = remindersBackend
+        Task {
+            do {
+                let lists = try await backend.fetchLists()
+                await MainActor.run {
+                    self.remindersLists = lists
+                }
+            } catch {
+                await MainActor.run {
+                    self.remindersStatusMessage = error.localizedDescription
+                    self.remindersStatusIsError = true
+                }
+            }
+        }
+    }
+
+    func requestRemindersAccess() async {
+        let backend = remindersBackend
+        do {
+            let granted = try await backend.requestAccess()
+            remindersAuthState = backend.authorizationStatus()
+            if granted {
+                if pluginEnabledStates[RemindersBiseoPlugin.pluginID] == nil {
+                    pluginEnabledStates[RemindersBiseoPlugin.pluginID] = true
+                    pluginSettingsStore.setPluginEnabled(true, for: RemindersBiseoPlugin.pluginID)
+                }
+                remindersLists = (try? await backend.fetchLists()) ?? []
+                remindersStatusMessage = "Connected to macOS Reminders.app."
+                remindersStatusIsError = false
+                syncAllPlugins()
+            } else {
+                remindersStatusMessage = RemindersPluginError.accessNotGranted.localizedDescription
+                remindersStatusIsError = true
+            }
+        } catch {
+            remindersAuthState = backend.authorizationStatus()
+            remindersStatusMessage = error.localizedDescription
+            remindersStatusIsError = true
+        }
+    }
+
+    func syncReminders(using store: VaultStore) {
+        guard !isRemindersSyncing else { return }
+        isRemindersSyncing = true
+        remindersStatusMessage = nil
+        remindersStatusIsError = false
+
+        let engine = RemindersSyncEngine(backend: remindersBackend)
+        let config = remindersConfiguration
+
+        Task { @MainActor in
+            do {
+                let report = try await engine.sync(vaultStore: store, configuration: config)
+                self.remindersAuthState = self.remindersBackend.authorizationStatus()
+                if self.remindersLists.isEmpty && self.remindersAuthState.isAuthorized {
+                    self.remindersLists = (try? await self.remindersBackend.fetchLists()) ?? []
+                }
+                self.lastRemindersSyncReport = report
+                self.remindersStatusMessage = report.summaryText
+                self.remindersStatusIsError = false
+                self.commandStatusMessage = report.summaryText
+                self.isRemindersSyncing = false
+            } catch {
+                self.remindersAuthState = self.remindersBackend.authorizationStatus()
+                self.remindersStatusMessage = error.localizedDescription
+                self.remindersStatusIsError = true
+                self.commandErrorMessage = error.localizedDescription
+                self.isRemindersSyncing = false
+            }
+        }
+    }
+
+    func configureRemindersAutoSync(using store: VaultStore) {
+        remindersAutoSyncTask?.cancel()
+        remindersAutoSyncTask = nil
+
+        guard isRemindersPluginEnabled,
+              remindersConfiguration.autoSyncEnabled,
+              remindersAuthState.isAuthorized else {
+            return
+        }
+
+        let intervalSeconds = UInt64(remindersConfiguration.clampedAutoSyncIntervalMinutes) * 60
+        remindersAutoSyncTask = Task { @MainActor [weak self, weak store] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalSeconds * 1_000_000_000)
+                guard !Task.isCancelled, let self, let store else { break }
+                guard self.isRemindersPluginEnabled,
+                      self.remindersConfiguration.autoSyncEnabled,
+                      self.remindersAuthState.isAuthorized else {
+                    break
+                }
+                self.syncReminders(using: store)
+            }
+        }
     }
 
     func loadAPIKey(for preset: AIProviderPreset) -> String? {

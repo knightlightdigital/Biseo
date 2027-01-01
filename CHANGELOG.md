@@ -5,6 +5,18 @@ All notable changes to **Biseo** are documented in this file.
 > [!NOTE]
 > Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Breaking changes may occur between releases.
 
+## [0.2.6] - 2027-01-01
+
+### Added
+- Dedicated **Settings (`⌘,`) → Plugins** management panel to enable/disable optional plugins, configure each plugin on its own screen, and create or import custom `.json` plugins.
+- **Brave Search** optional plugin (`com.biseo.plugin.brave-search`) with `/brave`, `/bravelink`, Command Palette actions, SafeSearch/freshness/country filters, and local `0600` API key storage.
+- **Unsplash** optional plugin (`com.biseo.plugin.unsplash`) with `/unsplash`, `/unsplashrandom`, `/unsplashpick` visual photo browser, hotlinked photography, Unsplash download endpoint tracking, and automatic photographer/Unsplash UTM attribution.
+- **Apple Reminders** optional plugin (`com.biseo.plugin.reminders`) with macOS EventKit integration, two-way and one-way task sync tracked in `.biseo/reminders-sync.json`, `/remind` (with `@YYYY-MM-DD` due dates), `/reminders`, and optional periodic auto-sync.
+- **Custom JSON Plugins** (`CustomBiseoPlugin`) supporting custom slash commands, Command Palette actions, template placeholders (`{{args}}`, `{{title}}`, `{{date}}`, `{{time}}`), and optional API keys.
+
+### Changed
+- Moved **Biseo AI** configuration into **Settings (`⌘,`) → Plugins → Biseo AI** so optional integrations remain cleanly separated from core Markdown features.
+
 ## [0.2.5] - 2026-12-31
 
 ### Added

@@ -9,6 +9,7 @@ struct BraveSearchSettingsView: View {
     @State private var showKeyPlaintext: Bool = false
     @State private var statusMessage: String?
     @State private var statusIsError: Bool = false
+    @State private var showClearKeyConfirmation: Bool = false
     @State private var isTesting: Bool = false
 
     var body: some View {
@@ -43,7 +44,15 @@ struct BraveSearchSettingsView: View {
 
                     if hasStoredKey {
                         Button("Clear Key", role: .destructive) {
-                            clearKey()
+                            showClearKeyConfirmation = true
+                        }
+                        .alert("Clear API Key", isPresented: $showClearKeyConfirmation) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Clear Key", role: .destructive) {
+                                clearKey()
+                            }
+                        } message: {
+                            Text("Remove the saved Brave Search API key?")
                         }
                     }
 

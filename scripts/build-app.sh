@@ -132,6 +132,8 @@ ${ICON_PLIST_ENTRY}
     <string>Biseo uses Reminders access when the Apple Reminders plugin is enabled to sync tasks two-way between your Markdown notes and macOS Reminders.app.</string>
     <key>NSRemindersUsageDescription</key>
     <string>Biseo uses Reminders access when the Apple Reminders plugin is enabled to sync tasks two-way between your Markdown notes and macOS Reminders.app.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Biseo uses Automation access when the Apple Mail plugin is enabled to capture selected emails and attachments from macOS Mail.app into your Markdown notes.</string>
 </dict>
 </plist>
 EOF

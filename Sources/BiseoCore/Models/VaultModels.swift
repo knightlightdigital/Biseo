@@ -8,12 +8,14 @@ public enum VaultPaths {
     public static let themesDirectory = ".biseo/themes"
     public static let attachmentsDirectory = "attachments"
     public static let filesDirectory = "files"
+    public static let trashDirectory = "trash"
     public static let defaultTasksNote = "Tasks.md"
 
     public static let reservedTopLevelDirectories: Set<String> = [
         metadataDirectory,
         attachmentsDirectory,
-        filesDirectory
+        filesDirectory,
+        trashDirectory
     ]
 }
 
@@ -251,6 +253,8 @@ public struct StoredFile: Identifiable, Hashable, Sendable {
 /// Persisted metadata in `.biseo/metadata.json`.
 /// Includes future-ready extension fields for encryption & sync state.
 public struct VaultMetadata: Codable, Sendable {
+    public static let defaultTrashRetentionDays = 7
+
     public var schemaVersion: Int
     public var preferredEditorMode: NoteEditorMode
     /// Map of `files/...` relative path -> file metadata (tags, notes).
@@ -259,6 +263,10 @@ public struct VaultMetadata: Codable, Sendable {
     public var noteOrderByScope: [String: [String]]
     /// Relative paths of notes pinned to the top of the list.
     public var pinnedNotePaths: [String]
+    /// Number of days to retain deleted documents in Trash before automatic purge (`0` = never auto-purge).
+    public var trashRetentionDays: Int
+    /// Metadata records for deleted documents currently stored in `trash/`.
+    public var trashedItems: [TrashedItem]
     /// Future-ready capabilities flags (encryption, cloud sync, email).
     public var encryptionEnabled: Bool
     public var cloudSyncProvider: String?
@@ -269,6 +277,8 @@ public struct VaultMetadata: Codable, Sendable {
         fileRecords: [String: StoredFileMetadataRecord] = [:],
         noteOrderByScope: [String: [String]] = [:],
         pinnedNotePaths: [String] = [],
+        trashRetentionDays: Int = VaultMetadata.defaultTrashRetentionDays,
+        trashedItems: [TrashedItem] = [],
         encryptionEnabled: Bool = false,
         cloudSyncProvider: String? = nil
     ) {
@@ -277,6 +287,8 @@ public struct VaultMetadata: Codable, Sendable {
         self.fileRecords = fileRecords
         self.noteOrderByScope = noteOrderByScope
         self.pinnedNotePaths = pinnedNotePaths
+        self.trashRetentionDays = max(0, trashRetentionDays)
+        self.trashedItems = trashedItems
         self.encryptionEnabled = encryptionEnabled
         self.cloudSyncProvider = cloudSyncProvider
     }
@@ -287,6 +299,8 @@ public struct VaultMetadata: Codable, Sendable {
         case fileRecords
         case noteOrderByScope
         case pinnedNotePaths
+        case trashRetentionDays
+        case trashedItems
         case encryptionEnabled
         case cloudSyncProvider
     }
@@ -298,8 +312,101 @@ public struct VaultMetadata: Codable, Sendable {
         self.fileRecords = try container.decodeIfPresent([String: StoredFileMetadataRecord].self, forKey: .fileRecords) ?? [:]
         self.noteOrderByScope = try container.decodeIfPresent([String: [String]].self, forKey: .noteOrderByScope) ?? [:]
         self.pinnedNotePaths = try container.decodeIfPresent([String].self, forKey: .pinnedNotePaths) ?? []
+        self.trashRetentionDays = max(0, try container.decodeIfPresent(Int.self, forKey: .trashRetentionDays) ?? Self.defaultTrashRetentionDays)
+        self.trashedItems = try container.decodeIfPresent([TrashedItem].self, forKey: .trashedItems) ?? []
         self.encryptionEnabled = try container.decodeIfPresent(Bool.self, forKey: .encryptionEnabled) ?? false
         self.cloudSyncProvider = try container.decodeIfPresent(String.self, forKey: .cloudSyncProvider)
+    }
+}
+
+/// Distinguishes between deleted Markdown notes and deleted stored vault files in Trash.
+public enum TrashedItemKind: String, Codable, Hashable, CaseIterable, Sendable {
+    case note
+    case file
+
+    public var displayName: String {
+        switch self {
+        case .note: return "Note"
+        case .file: return "File"
+        }
+    }
+}
+
+/// A deleted note or stored file kept in the vault's `trash/` directory until restored or purged.
+public struct TrashedItem: Identifiable, Codable, Hashable, Sendable {
+    public let id: String
+    public let kind: TrashedItemKind
+    /// Original vault-relative path before deletion (e.g. `Projects/Roadmap.md` or `files/invoice.pdf`).
+    public let originalRelativePath: String
+    /// Current vault-relative path inside `trash/`.
+    public let trashRelativePath: String
+    /// Display title (note title or filename).
+    public let title: String
+    public let deletedAt: Date
+    public let fileSize: Int64
+    public let wasPinned: Bool
+    public let storedFileRecord: StoredFileMetadataRecord?
+
+    public var fileName: String {
+        (originalRelativePath as NSString).lastPathComponent
+    }
+
+    public var fileExtension: String {
+        (fileName as NSString).pathExtension.lowercased()
+    }
+
+    /// Original folder location for display (e.g. `Projects`, `All Notes`, `files/Receipts`).
+    public var originalFolderDisplay: String {
+        let dir = (originalRelativePath as NSString).deletingLastPathComponent
+        switch kind {
+        case .note:
+            return dir.isEmpty ? "All Notes" : dir
+        case .file:
+            return dir.isEmpty ? VaultPaths.filesDirectory : dir
+        }
+    }
+
+    /// Date after which this item is eligible for automatic purge, or `nil` when auto-purge is disabled (`retentionDays <= 0`).
+    public func expirationDate(retentionDays: Int) -> Date? {
+        guard retentionDays > 0 else { return nil }
+        return deletedAt.addingTimeInterval(TimeInterval(retentionDays) * 86_400)
+    }
+
+    public func isExpired(retentionDays: Int, now: Date = Date()) -> Bool {
+        guard let expiresAt = expirationDate(retentionDays: retentionDays) else { return false }
+        return now >= expiresAt
+    }
+
+    /// Whole days remaining before automatic purge (`0` if due today/expired), or `nil` when auto-purge is disabled.
+    public func daysRemaining(retentionDays: Int, now: Date = Date()) -> Int? {
+        guard let expiresAt = expirationDate(retentionDays: retentionDays) else { return nil }
+        let remainingSeconds = expiresAt.timeIntervalSince(now)
+        if remainingSeconds <= 0 {
+            return 0
+        }
+        return Int(ceil(remainingSeconds / 86_400))
+    }
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: TrashedItemKind,
+        originalRelativePath: String,
+        trashRelativePath: String,
+        title: String,
+        deletedAt: Date = Date(),
+        fileSize: Int64 = 0,
+        wasPinned: Bool = false,
+        storedFileRecord: StoredFileMetadataRecord? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.originalRelativePath = originalRelativePath
+        self.trashRelativePath = trashRelativePath
+        self.title = title
+        self.deletedAt = deletedAt
+        self.fileSize = fileSize
+        self.wasPinned = wasPinned
+        self.storedFileRecord = storedFileRecord
     }
 }
 

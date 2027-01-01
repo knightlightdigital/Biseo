@@ -396,6 +396,10 @@ struct CommandPaletteOverlay: View {
             store.refreshAll()
         case .syncReminders:
             appState.syncReminders(using: store)
+        case .captureSelectedEmails:
+            appState.captureSelectedEmails(using: store)
+        case .syncWatchedMailbox:
+            appState.syncWatchedMailbox(using: store)
         case .insertMarkdownInActiveNote(let markdown):
             appState.activeEditorInsertMarkdown?(markdown)
         case .insertImageInActiveNote(let relativePath, let alt):

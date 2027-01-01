@@ -50,6 +50,7 @@ struct NoteEditorWorkspace: View {
     @State private var actionController = EditorActionController()
     @State private var slashSession = SlashCommandSession()
     @State private var saveWorkItem: DispatchWorkItem?
+    @State private var showDeleteNoteConfirmation = false
 
     init(note: NoteDocument) {
         self.note = note
@@ -171,6 +172,22 @@ struct NoteEditorWorkspace: View {
                 }
             )
         }
+        .alert("Move Note to Trash", isPresented: $showDeleteNoteConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Move to Trash", role: .destructive) {
+                flushPendingSave()
+                appState.selectedNotePath = nil
+                store.deleteNote(at: note.relativePath)
+            }
+        } message: {
+            let days = store.trashRetentionDays
+            if days <= 0 {
+                Text("Move '\(note.title)' to Trash? You can restore it later from the Trash folder.")
+            } else {
+                let unit = days == 1 ? "day" : "days"
+                Text("Move '\(note.title)' to Trash? It will be permanently deleted after \(days) \(unit).")
+            }
+        }
     }
 
     // MARK: - Header Bar
@@ -222,8 +239,7 @@ struct NoteEditorWorkspace: View {
                     }
                     Divider()
                     Button("Delete Note", role: .destructive) {
-                        appState.selectedNotePath = nil
-                        store.deleteNote(at: note.relativePath)
+                        showDeleteNoteConfirmation = true
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")

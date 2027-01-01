@@ -5,6 +5,15 @@ All notable changes to **Biseo** are documented in this file.
 > [!NOTE]
 > Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Breaking changes may occur between releases.
 
+## [0.2.8] - 2027-01-01
+
+### Added
+- **Trash Folder & Configurable Auto-Purge**: deleted Markdown notes and stored files are now moved to the vault's `trash/` directory instead of being immediately removed, with a dedicated **Trash** sidebar view supporting All/Notes/Files filtering, search, note/QuickLook previews, **Restore** (preserving original folders, pin state, and file tags), **Delete Permanently**, and **Empty Trash**.
+- **Auto-Purge Timeframe Setting**: deleted documents are automatically purged after **7 days** by default, configurable in **Settings (`⌘,`) → Vault & Editor → Trash** (`1`, `3`, `7`, `14`, `30`, `60`, `90` days, `Never`, or a custom 1–365 day interval).
+- **Confirmation Dialogs for All Delete Actions**: added confirmation alerts before moving notes or stored files to Trash (including context menus, editor header menu, inspector trash button, and drag-to-Trash), permanently deleting trashed items, emptying Trash, removing custom plugins, and clearing saved API keys.
+- **Cloud Sync** (`CloudSyncEngine`, **Settings (`⌘,`) → Cloud Sync**): two-way vault synchronization across **iCloud Drive / Folder**, **S3-Compatible** buckets (AWS S3, Cloudflare R2, Backblaze B2, MinIO), and **WebDAV** servers (Nextcloud, OwnCloud, Fastmail, Synology NAS), with conflict resolution policies (`Keep Both`, `Newest Wins`, `Local Wins`, `Remote Wins`), manual sync (`⇧⌘S`), sync-on-launch, periodic auto-sync, and end-to-end ciphertext sync for encrypted vaults.
+- **Apple Mail Plugin** (`com.biseo.plugin.mail`): optional built-in plugin to capture selected emails (`⇧⌘E`) or sync a watched mailbox folder from macOS `Mail.app` into Markdown notes with attachments, `message://` deep links, inline `/mail` snippets, and Message-ID deduplication.
+
 ## [0.2.7] - 2027-01-01
 
 ### Added

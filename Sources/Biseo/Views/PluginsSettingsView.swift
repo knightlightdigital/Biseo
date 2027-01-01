@@ -9,6 +9,7 @@ struct PluginsSettingsView: View {
     @State private var selectedPluginID: String?
     @State private var showAddPluginSheet: Bool = false
     @State private var importErrorMessage: String?
+    @State private var pendingPluginRemoval: BiseoPluginManifest?
 
     private var plugins: [BiseoPluginManifest] {
         appState.optionalPluginManifests
@@ -48,6 +49,29 @@ struct PluginsSettingsView: View {
                     importErrorMessage = error.localizedDescription
                 }
             }
+        }
+        .alert(
+            "Remove Custom Plugin",
+            isPresented: Binding(
+                get: { pendingPluginRemoval != nil },
+                set: { if !$0 { pendingPluginRemoval = nil } }
+            ),
+            presenting: pendingPluginRemoval
+        ) { manifest in
+            Button("Cancel", role: .cancel) {
+                pendingPluginRemoval = nil
+            }
+            Button("Remove Plugin", role: .destructive) {
+                do {
+                    try appState.removeCustomPlugin(id: manifest.id)
+                    selectedPluginID = appState.optionalPluginManifests.first?.id
+                } catch {
+                    importErrorMessage = error.localizedDescription
+                }
+                pendingPluginRemoval = nil
+            }
+        } message: { manifest in
+            Text("Remove custom plugin '\(manifest.name)'? Its settings and stored API key will also be deleted.")
         }
     }
 
@@ -242,12 +266,7 @@ struct PluginsSettingsView: View {
 
             if !manifest.isBuiltIn {
                 Button(role: .destructive) {
-                    do {
-                        try appState.removeCustomPlugin(id: manifest.id)
-                        selectedPluginID = appState.optionalPluginManifests.first?.id
-                    } catch {
-                        importErrorMessage = error.localizedDescription
-                    }
+                    pendingPluginRemoval = manifest
                 } label: {
                     Image(systemName: "trash")
                 }
@@ -276,6 +295,8 @@ struct PluginsSettingsView: View {
             UnsplashSettingsView()
         } else if manifest.id == RemindersBiseoPlugin.pluginID {
             RemindersSettingsView()
+        } else if manifest.id == MailBiseoPlugin.pluginID {
+            MailSettingsView()
         } else if let custom = appState.customPlugins.first(where: { $0.id == manifest.id }) {
             CustomPluginSettingsView(definition: custom)
                 .id(custom.id)
@@ -318,6 +339,7 @@ private struct CustomPluginSettingsView: View {
     @State private var hasStoredKey: Bool = false
     @State private var showKeyPlaintext: Bool = false
     @State private var statusMessage: String?
+    @State private var showClearKeyConfirmation: Bool = false
 
     var body: some View {
         Form {
@@ -369,7 +391,15 @@ private struct CustomPluginSettingsView: View {
 
                         if hasStoredKey {
                             Button("Clear Key", role: .destructive) {
-                                clearKey()
+                                showClearKeyConfirmation = true
+                            }
+                            .alert("Clear API Key", isPresented: $showClearKeyConfirmation) {
+                                Button("Cancel", role: .cancel) {}
+                                Button("Clear Key", role: .destructive) {
+                                    clearKey()
+                                }
+                            } message: {
+                                Text("Remove the saved API key for '\(definition.name)'?")
                             }
                         }
                     }

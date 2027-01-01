@@ -13,11 +13,13 @@ struct ContentView: View {
     @State private var activeNoteReorderTarget: String?
     @State private var pendingFolderDeletion: String?
     @State private var pendingTagDeletion: String?
+    @State private var pendingNoteDeletion: NoteDocument?
 
     private enum SidebarDropTarget: Hashable {
         case root
         case folder(String)
         case tag(String)
+        case trash
     }
 
     var body: some View {
@@ -56,11 +58,40 @@ struct ContentView: View {
                 .help("Create a new Markdown note (⌘N)")
 
                 Button {
+                    newFolderParentPath = ""
+                    newFolderName = ""
+                    showNewFolderSheet = true
+                } label: {
+                    Label("New Folder", systemImage: "folder.badge.plus")
+                }
+                .help("Create a new top-level folder")
+
+                Button {
                     appState.triggerMarkdownImport(using: store)
                 } label: {
                     Label("Import Markdown", systemImage: "square.and.arrow.down")
                 }
                 .help("Import Markdown files or folders (⇧⌘I)")
+
+                if appState.cloudSyncConfiguration.isEnabled && appState.cloudSyncConfiguration.isConfigured {
+                    Button {
+                        appState.syncCloudVault(using: store)
+                    } label: {
+                        if appState.isCloudSyncing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Label(
+                                "Sync Now",
+                                systemImage: appState.cloudSyncStatusIsError
+                                    ? "exclamationmark.icloud"
+                                    : "arrow.triangle.2.circlepath.icloud"
+                            )
+                        }
+                    }
+                    .disabled(appState.isCloudSyncing)
+                    .help(appState.cloudSyncStatusMessage ?? "Sync vault with \(appState.cloudSyncConfiguration.provider.displayName) (⇧⌘S)")
+                }
 
                 if store.isEncrypted && !store.isLocked {
                     Button {
@@ -133,6 +164,33 @@ struct ContentView: View {
             }
         } message: { tag in
             Text("Remove #\(tag) from all notes and files? Your notes and files will not be deleted.")
+        }
+        .alert(
+            "Move Note to Trash",
+            isPresented: Binding(
+                get: { pendingNoteDeletion != nil },
+                set: { if !$0 { pendingNoteDeletion = nil } }
+            ),
+            presenting: pendingNoteDeletion
+        ) { note in
+            Button("Cancel", role: .cancel) {
+                pendingNoteDeletion = nil
+            }
+            Button("Move to Trash", role: .destructive) {
+                if appState.selectedNotePath == note.relativePath {
+                    appState.selectedNotePath = nil
+                }
+                store.deleteNote(at: note.relativePath)
+                pendingNoteDeletion = nil
+            }
+        } message: { note in
+            let days = store.trashRetentionDays
+            if days <= 0 {
+                Text("Move '\(note.title)' to Trash? You can restore it later from the Trash folder.")
+            } else {
+                let unit = days == 1 ? "day" : "days"
+                Text("Move '\(note.title)' to Trash? It will be permanently deleted after \(days) \(unit).")
+            }
         }
         .sheet(isPresented: $showNewFolderSheet) {
             VStack(alignment: .leading, spacing: 14) {
@@ -232,11 +290,37 @@ struct ContentView: View {
                     Image(systemName: "folder.fill")
                 }
                 .tag(SidebarSelection.files)
+
+                Label {
+                    HStack {
+                        Text("Trash")
+                        Spacer()
+                        if !store.trashedItems.isEmpty {
+                            Text("\(store.trashedItems.count)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: store.trashedItems.isEmpty ? "trash" : "trash.fill")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .padding(.vertical, 2)
+                .padding(.horizontal, 4)
+                .background(dropTargetBackground(isTargeted: activeDropTarget == .trash))
+                .overlay(dropTargetOverlay(isTargeted: activeDropTarget == .trash))
+                .tag(SidebarSelection.trash)
+                .dropDestination(for: String.self) { items, _ in
+                    handleNoteDropToTrash(items)
+                } isTargeted: { isTargeted in
+                    updateDropTarget(.trash, isTargeted: isTargeted)
+                }
             }
 
-            Section {
+            Section("Folders") {
                 if store.noteFolders.isEmpty {
-                    Text("No subfolders yet")
+                    Text("No folders yet")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 } else {
@@ -268,21 +352,6 @@ struct ContentView: View {
                                 }
                             }
                     }
-                }
-            } header: {
-                HStack {
-                    Text("Folders")
-                    Spacer()
-                    Button {
-                        newFolderParentPath = ""
-                        newFolderName = ""
-                        showNewFolderSheet = true
-                    } label: {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .help("New Top-Level Folder")
                 }
             }
 
@@ -325,6 +394,27 @@ struct ContentView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack {
+                    Button {
+                        newFolderParentPath = ""
+                        newFolderName = ""
+                        showNewFolderSheet = true
+                    } label: {
+                        Label("New Folder", systemImage: "folder.badge.plus")
+                            .font(.callout)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Create a new top-level folder")
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .background(.bar)
+        }
     }
 
     // MARK: - Main Workspace
@@ -336,6 +426,9 @@ struct ContentView: View {
             TasksView()
         case .files:
             FilesVaultView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .trash:
+            TrashView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .allNotes, .noteFolder, .tag:
             HSplitView {
@@ -545,10 +638,7 @@ struct ContentView: View {
                                 }
                                 Divider()
                                 Button("Delete Note", role: .destructive) {
-                                    if appState.selectedNotePath == note.relativePath {
-                                        appState.selectedNotePath = nil
-                                    }
-                                    store.deleteNote(at: note.relativePath)
+                                    pendingNoteDeletion = note
                                 }
                             }
                     }
@@ -634,6 +724,16 @@ struct ContentView: View {
             taggedAny = true
         }
         return taggedAny
+    }
+
+    private func handleNoteDropToTrash(_ items: [String]) -> Bool {
+        activeDropTarget = nil
+        activeNoteReorderTarget = nil
+        guard let firstPath = items.first, let note = store.note(at: firstPath) else {
+            return false
+        }
+        pendingNoteDeletion = note
+        return true
     }
 
     private func moveNote(at sourcePath: String, toFolder targetFolder: String) -> Bool {

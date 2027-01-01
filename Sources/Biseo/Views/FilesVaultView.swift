@@ -39,6 +39,7 @@ struct FilesVaultView: View {
     @State private var showNewFolderSheet = false
     @State private var newFolderName = ""
     @State private var hoveredFilePath: String? = nil
+    @State private var pendingFileDeletion: StoredFile? = nil
 
     private let minBrowserWidth: CGFloat = 320
     private let minInspectorWidth: CGFloat = 250
@@ -174,6 +175,33 @@ struct FilesVaultView: View {
         .background(theme.background.color)
         .sheet(isPresented: $showNewFolderSheet) {
             newFolderSheet
+        }
+        .alert(
+            "Move File to Trash",
+            isPresented: Binding(
+                get: { pendingFileDeletion != nil },
+                set: { if !$0 { pendingFileDeletion = nil } }
+            ),
+            presenting: pendingFileDeletion
+        ) { file in
+            Button("Cancel", role: .cancel) {
+                pendingFileDeletion = nil
+            }
+            Button("Move to Trash", role: .destructive) {
+                if appState.selectedStoredFilePath == file.relativePath {
+                    appState.selectedStoredFilePath = nil
+                }
+                store.deleteStoredFile(at: file.relativePath)
+                pendingFileDeletion = nil
+            }
+        } message: { file in
+            let days = store.trashRetentionDays
+            if days <= 0 {
+                Text("Move '\(file.fileName)' to Trash? You can restore it later from the Trash folder.")
+            } else {
+                let unit = days == 1 ? "day" : "days"
+                Text("Move '\(file.fileName)' to Trash? It will be permanently deleted after \(days) \(unit).")
+            }
         }
     }
 
@@ -580,10 +608,7 @@ struct FilesVaultView: View {
         }
         Divider()
         Button("Delete File", role: .destructive) {
-            if appState.selectedStoredFilePath == file.relativePath {
-                appState.selectedStoredFilePath = nil
-            }
-            store.deleteStoredFile(at: file.relativePath)
+            pendingFileDeletion = file
         }
     }
 
@@ -850,8 +875,7 @@ struct FilesVaultView: View {
                     .controlSize(.small)
 
                     Button(role: .destructive) {
-                        appState.selectedStoredFilePath = nil
-                        store.deleteStoredFile(at: file.relativePath)
+                        pendingFileDeletion = file
                     } label: {
                         Image(systemName: "trash")
                     }
@@ -1450,7 +1474,7 @@ private struct FlowLayout: Layout {
 
 /// Wraps QLPreviewView inside a container NSView with no intrinsic content size
 /// so AppKit QuickLook never forces unexpected layout compression on SwiftUI panes.
-private final class QuickLookContainerNSView: NSView {
+final class QuickLookContainerNSView: NSView {
     let previewView: QLPreviewView
 
     override init(frame frameRect: NSRect) {
@@ -1472,7 +1496,7 @@ private final class QuickLookContainerNSView: NSView {
     }
 }
 
-private struct QuickLookPreviewRepresentable: NSViewRepresentable {
+struct QuickLookPreviewRepresentable: NSViewRepresentable {
     let url: URL
 
     func makeNSView(context: Context) -> QuickLookContainerNSView {

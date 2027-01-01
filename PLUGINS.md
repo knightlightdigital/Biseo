@@ -75,7 +75,7 @@ pluginManager.register(MyCustomPlugin())
 
 Optional plugins are kept cleanly separated from Biseo's core features. Open **Settings (`⌘,`) → Plugins** to:
 
-- **Enable or disable** built-in optional plugins (`Biseo AI`, `Brave Search`, `Unsplash`, `Apple Reminders`) and user-added plugins.
+- **Enable or disable** built-in optional plugins (`Biseo AI`, `Brave Search`, `Unsplash`, `Apple Reminders`, `Apple Mail`) and user-added plugins.
 - **Configure each plugin** on its own dedicated screen within the Plugins settings panel (API keys, provider/model presets, search filters, image quality, Reminders sync rules, etc.).
 - **Add custom plugins** directly via **Add Plugin → Create Custom Plugin...** or by importing a `.json` plugin manifest via **Add Plugin → Import Plugin (.json)...**.
 
@@ -133,6 +133,18 @@ Connects to macOS `Reminders.app` via EventKit to create reminders from notes an
   - `Reminders: Insert Open Reminders`
 - **Settings:** **Settings (`⌘,`) → Plugins → Apple Reminders** — EventKit permission status, sync direction (`Two-Way Sync`, `Reminders → Biseo`, `Biseo → Reminders`), target Reminders list (or all lists), target vault note (default `Tasks.md`), sync scope (all vault notes or target note only), completed reminder import toggle, automatic `#reminders` tag toggle, and optional periodic background auto-sync (1–60 minutes).
 - **Source:** [`Sources/BiseoCore/Plugins/Reminders/RemindersBiseoPlugin.swift`](Sources/BiseoCore/Plugins/Reminders/RemindersBiseoPlugin.swift)
+
+### Apple Mail (`com.biseo.plugin.mail`)
+
+Connects to macOS `Mail.app` via AppleScript automation to capture selected emails or sync a watched mailbox folder directly into Markdown notes with attachments, `message://` deep links, and Message-ID deduplication.
+
+- **Slash Commands:**
+  - `/mail` (aliases: `/email`, `/apple-mail`) — Insert a link, metadata, and excerpt of the email currently selected in `Mail.app`
+- **Command Palette (`⇧⌘P`) & File Menu:**
+  - `Mail: Capture Selected Email(s) as Note` (`⇧⌘E`)
+  - `Mail: Sync Watched Folder`
+- **Settings:** **Settings (`⌘,`) → Plugins → Apple Mail** — connection test, target note folder, default tags, attachment saving, `message://` deep link toggle, watched mailbox folder selection, and optional periodic auto-sync.
+- **Source:** [`Sources/BiseoCore/Plugins/Mail/MailBiseoPlugin.swift`](Sources/BiseoCore/Plugins/Mail/MailBiseoPlugin.swift)
 
 ## Custom JSON Plugins
 

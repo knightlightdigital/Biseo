@@ -9,6 +9,7 @@ enum SidebarSelection: Hashable {
     case noteFolder(String)
     case tasks
     case files
+    case trash
     case tag(String)
 }
 
@@ -34,6 +35,26 @@ final class AppState {
     var lastRemindersSyncReport: RemindersSyncReport?
     var remindersStatusMessage: String?
     var remindersStatusIsError: Bool = false
+
+    // Apple Mail Plugin State
+    var mailConfiguration: MailConfiguration = MailSettingsStore.loadConfiguration()
+    let mailBackend: any MailBackend = AppleMailBackend()
+    var mailMailboxes: [MailMailbox] = []
+    var isLoadingMailboxes: Bool = false
+    var isCapturingMail: Bool = false
+    var isSyncingWatchedMailbox: Bool = false
+    var isTestingMailConnection: Bool = false
+    var lastMailCaptureReport: MailCaptureReport?
+    var lastWatchedMailboxSyncReport: MailCaptureReport?
+    var mailStatusMessage: String?
+    var mailStatusIsError: Bool = false
+
+    // Cloud Sync State
+    var cloudSyncConfiguration: CloudSyncConfiguration = CloudSyncSettingsStore.loadConfiguration()
+    var isCloudSyncing: Bool = false
+    var lastCloudSyncReport: CloudSyncReport?
+    var cloudSyncStatusMessage: String?
+    var cloudSyncStatusIsError: Bool = false
     var showAskAISheet: Bool = false
     var showUnsplashPickerSheet: Bool = false
     var showCommandPalette: Bool = false
@@ -67,6 +88,12 @@ final class AppState {
     private nonisolated(unsafe) var distributedAppearanceObserver: NSObjectProtocol?
     @ObservationIgnored
     private var remindersAutoSyncTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var mailAutoSyncTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var cloudSyncAutoSyncTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var trashAutoPurgeTask: Task<Void, Never>?
 
     init() {
         pluginEnabledStates = pluginSettingsStore.loadEnabledStates()
@@ -79,6 +106,9 @@ final class AppState {
 
     deinit {
         remindersAutoSyncTask?.cancel()
+        mailAutoSyncTask?.cancel()
+        cloudSyncAutoSyncTask?.cancel()
+        trashAutoPurgeTask?.cancel()
         appearanceObservation?.invalidate()
         if let observer = distributedAppearanceObserver {
             DistributedNotificationCenter.default().removeObserver(observer)
@@ -267,7 +297,8 @@ final class AppState {
             AIBiseoPlugin().manifest,
             BraveSearchBiseoPlugin().manifest,
             UnsplashBiseoPlugin().manifest,
-            RemindersBiseoPlugin().manifest
+            RemindersBiseoPlugin().manifest,
+            MailBiseoPlugin().manifest
         ] + customPlugins.map(\.manifest)
     }
 
@@ -287,6 +318,9 @@ final class AppState {
         }
         if pluginID == RemindersBiseoPlugin.pluginID {
             return remindersAuthState.isAuthorized
+        }
+        if pluginID == MailBiseoPlugin.pluginID {
+            return false
         }
         return true
     }
@@ -345,7 +379,21 @@ final class AppState {
             remindersAutoSyncTask = nil
         }
 
-        // 4. User-added Custom Plugins
+        // 5. Apple Mail Plugin
+        if isPluginEnabled(MailBiseoPlugin.pluginID) {
+            let backend = mailBackend
+            let mailPlugin = MailBiseoPlugin(
+                backend: backend,
+                configurationProvider: { MailSettingsStore.loadConfiguration() }
+            )
+            pluginManager.register(mailPlugin)
+        } else {
+            pluginManager.unregister(pluginID: MailBiseoPlugin.pluginID)
+            mailAutoSyncTask?.cancel()
+            mailAutoSyncTask = nil
+        }
+
+        // 6. User-added Custom Plugins
         for custom in customPlugins {
             if isPluginEnabled(custom.id) {
                 pluginManager.register(CustomBiseoPlugin(definition: custom))
@@ -544,6 +592,175 @@ final class AppState {
         }
     }
 
+    // MARK: - Apple Mail Plugin Configuration & Capture
+
+    var isMailPluginEnabled: Bool {
+        isPluginEnabled(MailBiseoPlugin.pluginID)
+    }
+
+    func saveMailConfiguration(vaultStore: VaultStore? = nil) {
+        MailSettingsStore.saveConfiguration(mailConfiguration)
+        syncAllPlugins()
+        if let vaultStore {
+            configureMailAutoSync(using: vaultStore)
+        }
+    }
+
+    func refreshMailboxes() {
+        guard !isLoadingMailboxes else { return }
+        isLoadingMailboxes = true
+        let backend = mailBackend
+        Task { @MainActor in
+            do {
+                let boxes = try await backend.fetchMailboxes()
+                self.mailMailboxes = boxes
+                self.isLoadingMailboxes = false
+            } catch {
+                self.mailStatusMessage = error.localizedDescription
+                self.mailStatusIsError = true
+                self.isLoadingMailboxes = false
+            }
+        }
+    }
+
+    func syncWatchedMailbox(using store: VaultStore, silentIfNoChanges: Bool = false) {
+        guard !isSyncingWatchedMailbox, !store.isLocked else { return }
+        guard mailConfiguration.hasWatchedMailbox else {
+            if !silentIfNoChanges {
+                let msg = MailPluginError.watchedMailboxNotConfigured.localizedDescription
+                mailStatusMessage = msg
+                mailStatusIsError = true
+                commandErrorMessage = msg
+            }
+            return
+        }
+
+        isSyncingWatchedMailbox = true
+        if !silentIfNoChanges {
+            mailStatusMessage = nil
+            mailStatusIsError = false
+        }
+
+        let engine = MailCaptureEngine(backend: mailBackend)
+        let config = mailConfiguration
+
+        Task { @MainActor in
+            do {
+                let report = try await engine.syncWatchedMailbox(into: store, configuration: config)
+                self.lastWatchedMailboxSyncReport = report
+                let hasNewNotes = !report.capturedNotePaths.isEmpty
+
+                if hasNewNotes {
+                    self.mailStatusMessage = report.summaryText
+                    self.mailStatusIsError = false
+                    self.commandStatusMessage = report.summaryText
+                    if !silentIfNoChanges, config.openCapturedNote, let pathToOpen = report.primaryNotePath {
+                        self.openNote(at: pathToOpen)
+                    }
+                } else if !silentIfNoChanges {
+                    let upToDate = "Watched folder \"\(config.resolvedWatchedMailboxName)\" is up to date."
+                    self.mailStatusMessage = upToDate
+                    self.mailStatusIsError = false
+                    self.commandStatusMessage = upToDate
+                }
+                self.isSyncingWatchedMailbox = false
+            } catch {
+                if !silentIfNoChanges {
+                    self.mailStatusMessage = error.localizedDescription
+                    self.mailStatusIsError = true
+                    self.commandErrorMessage = error.localizedDescription
+                }
+                self.isSyncingWatchedMailbox = false
+            }
+        }
+    }
+
+    func configureMailAutoSync(using store: VaultStore) {
+        mailAutoSyncTask?.cancel()
+        mailAutoSyncTask = nil
+
+        guard isMailPluginEnabled,
+              mailConfiguration.watchedMailboxAutoSyncEnabled,
+              mailConfiguration.hasWatchedMailbox else {
+            return
+        }
+
+        let intervalSeconds = UInt64(mailConfiguration.clampedWatchedSyncIntervalMinutes) * 60
+        mailAutoSyncTask = Task { @MainActor [weak self, weak store] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalSeconds * 1_000_000_000)
+                guard !Task.isCancelled, let self, let store else { break }
+                guard self.isMailPluginEnabled,
+                      self.mailConfiguration.watchedMailboxAutoSyncEnabled,
+                      self.mailConfiguration.hasWatchedMailbox,
+                      !store.isLocked else {
+                    break
+                }
+                self.syncWatchedMailbox(using: store, silentIfNoChanges: true)
+            }
+        }
+    }
+
+    func testMailConnection() {
+        guard !isTestingMailConnection else { return }
+        isTestingMailConnection = true
+        mailStatusMessage = nil
+        mailStatusIsError = false
+
+        let backend = mailBackend
+        Task { @MainActor in
+            do {
+                let status = try await backend.checkConnection()
+                if self.pluginEnabledStates[MailBiseoPlugin.pluginID] == nil {
+                    self.pluginEnabledStates[MailBiseoPlugin.pluginID] = true
+                    self.pluginSettingsStore.setPluginEnabled(true, for: MailBiseoPlugin.pluginID)
+                    self.syncAllPlugins()
+                }
+                self.mailStatusMessage = status
+                self.mailStatusIsError = false
+                self.isTestingMailConnection = false
+            } catch {
+                self.mailStatusMessage = error.localizedDescription
+                self.mailStatusIsError = true
+                self.isTestingMailConnection = false
+            }
+        }
+    }
+
+    func captureSelectedEmails(using store: VaultStore) {
+        guard !isCapturingMail else { return }
+        isCapturingMail = true
+        mailStatusMessage = nil
+        mailStatusIsError = false
+
+        let engine = MailCaptureEngine(backend: mailBackend)
+        let config = mailConfiguration
+
+        Task { @MainActor in
+            do {
+                let report = try await engine.captureSelectedEmails(into: store, configuration: config)
+                if self.pluginEnabledStates[MailBiseoPlugin.pluginID] == nil {
+                    self.pluginEnabledStates[MailBiseoPlugin.pluginID] = true
+                    self.pluginSettingsStore.setPluginEnabled(true, for: MailBiseoPlugin.pluginID)
+                    self.syncAllPlugins()
+                }
+                self.lastMailCaptureReport = report
+                self.mailStatusMessage = report.summaryText
+                self.mailStatusIsError = false
+                self.commandStatusMessage = report.summaryText
+                if config.openCapturedNote, let pathToOpen = report.primaryNotePath {
+                    self.openNote(at: pathToOpen)
+                }
+                self.isCapturingMail = false
+            } catch {
+                self.mailStatusMessage = error.localizedDescription
+                self.mailStatusIsError = true
+                self.commandErrorMessage = error.localizedDescription
+                self.isCapturingMail = false
+            }
+        }
+    }
+
     func refreshRemindersAuthorizationAndLists() {
         remindersAuthState = remindersBackend.authorizationStatus()
         guard remindersAuthState.isAuthorized else {
@@ -647,6 +864,131 @@ final class AppState {
         }
     }
 
+    // MARK: - Cloud Sync
+
+    func saveCloudSyncConfiguration(_ configuration: CloudSyncConfiguration, using store: VaultStore) {
+        cloudSyncConfiguration = configuration
+        CloudSyncSettingsStore.saveConfiguration(configuration)
+        configureCloudAutoSync(using: store)
+    }
+
+    func loadCloudSyncSecret(for key: CloudSyncSecretKey) -> String? {
+        try? apiKeyStorage.loadAPIKey(for: key.rawValue)
+    }
+
+    func hasCloudSyncSecret(for key: CloudSyncSecretKey) -> Bool {
+        _ = apiKeyRevision
+        guard let value = loadCloudSyncSecret(for: key) else { return false }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func saveCloudSyncSecret(_ secret: String, for key: CloudSyncSecretKey) throws {
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            try apiKeyStorage.deleteAPIKey(for: key.rawValue)
+        } else {
+            try apiKeyStorage.saveAPIKey(trimmed, for: key.rawValue)
+        }
+        apiKeyRevision += 1
+    }
+
+    func deleteCloudSyncSecret(for key: CloudSyncSecretKey) throws {
+        try apiKeyStorage.deleteAPIKey(for: key.rawValue)
+        apiKeyRevision += 1
+    }
+
+    func testCloudSyncConnection(vaultRootURL: URL) async -> Result<String, Error> {
+        let config = cloudSyncConfiguration
+        let storage = apiKeyStorage
+        do {
+            let provider = try CloudSyncProviderFactory.makeProvider(
+                configuration: config,
+                vaultRootURL: vaultRootURL,
+                keyStorage: storage
+            )
+            try await provider.testConnection()
+            return .success("Connected to \(config.provider.displayName) successfully.")
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func syncCloudVault(using store: VaultStore) {
+        guard !isCloudSyncing else { return }
+        let config = cloudSyncConfiguration
+        guard config.isEnabled else {
+            cloudSyncStatusMessage = "Cloud sync is disabled."
+            cloudSyncStatusIsError = false
+            return
+        }
+
+        isCloudSyncing = true
+        cloudSyncStatusMessage = "Syncing with \(config.provider.displayName)..."
+        cloudSyncStatusIsError = false
+
+        let vaultRoot = store.vaultRootURL
+        let storage = apiKeyStorage
+        let policy = config.conflictPolicy
+
+        Task { @MainActor in
+            do {
+                let provider = try CloudSyncProviderFactory.makeProvider(
+                    configuration: config,
+                    vaultRootURL: vaultRoot,
+                    keyStorage: storage
+                )
+                let engine = CloudSyncEngine(vaultRootURL: vaultRoot, provider: provider)
+                let report = try await engine.sync(conflictPolicy: policy)
+                if report.hasChanges {
+                    store.reloadAfterExternalSync()
+                    self.reloadThemes(vaultRootURL: store.vaultRootURL)
+                    if let currentNote = self.selectedNotePath, store.note(at: currentNote) == nil {
+                        self.selectedNotePath = store.notes.first?.relativePath
+                    }
+                }
+                self.lastCloudSyncReport = report
+                self.cloudSyncStatusMessage = report.summaryText
+                self.cloudSyncStatusIsError = false
+                self.commandStatusMessage = report.summaryText
+                self.isCloudSyncing = false
+            } catch {
+                self.cloudSyncStatusMessage = error.localizedDescription
+                self.cloudSyncStatusIsError = true
+                self.commandErrorMessage = error.localizedDescription
+                self.isCloudSyncing = false
+            }
+        }
+    }
+
+    func configureCloudAutoSync(using store: VaultStore, triggerInitialSyncIfEnabled: Bool = false) {
+        cloudSyncAutoSyncTask?.cancel()
+        cloudSyncAutoSyncTask = nil
+
+        guard cloudSyncConfiguration.isEnabled, cloudSyncConfiguration.isConfigured else {
+            return
+        }
+
+        if triggerInitialSyncIfEnabled && cloudSyncConfiguration.syncOnLaunch {
+            syncCloudVault(using: store)
+        }
+
+        guard cloudSyncConfiguration.autoSyncEnabled else { return }
+
+        let intervalSeconds = UInt64(cloudSyncConfiguration.clampedAutoSyncIntervalMinutes) * 60
+        cloudSyncAutoSyncTask = Task { @MainActor [weak self, weak store] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalSeconds * 1_000_000_000)
+                guard !Task.isCancelled, let self, let store else { break }
+                guard self.cloudSyncConfiguration.isEnabled,
+                      self.cloudSyncConfiguration.autoSyncEnabled,
+                      self.cloudSyncConfiguration.isConfigured else {
+                    break
+                }
+                self.syncCloudVault(using: store)
+            }
+        }
+    }
+
     func loadAPIKey(for preset: AIProviderPreset) -> String? {
         let account = AIAgentSettingsStore.keychainAccount(for: preset)
         return try? apiKeyStorage.loadAPIKey(for: account)
@@ -705,10 +1047,27 @@ final class AppState {
     func openNote(at relativePath: String) {
         selectedNotePath = relativePath
         switch sidebarSelection {
-        case .tasks, .files:
+        case .tasks, .files, .trash:
             sidebarSelection = .allNotes
         default:
             break
+        }
+    }
+
+    func configureTrashAutoPurge(using store: VaultStore) {
+        trashAutoPurgeTask?.cancel()
+        trashAutoPurgeTask = nil
+
+        store.purgeExpiredTrashItems()
+
+        trashAutoPurgeTask = Task { @MainActor [weak store] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_600 * 1_000_000_000)
+                guard !Task.isCancelled, let store else { break }
+                if !store.isLocked {
+                    store.purgeExpiredTrashItems()
+                }
+            }
         }
     }
 

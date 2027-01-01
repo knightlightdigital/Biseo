@@ -34,7 +34,7 @@
       <a class="brand" href="#top" aria-label="Biseo Home">
         <img class="brand-icon" src="assets/biseo_icon.png" alt="Biseo app icon" width="28" height="28">
         <span class="brand-name">Biseo</span>
-        <span class="version-pill">v0.2.7 Alpha</span>
+        <span class="version-pill">v0.2.8 Alpha</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary">
@@ -308,15 +308,15 @@
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"></path>
               </svg>
             </div>
-            <h3>Native Swift Speed, Extensible Local-First Core</h3>
+            <h3>Encrypted, Syncable &amp; Safe Local-First Core</h3>
             <p>
-              Built with a clean separation between <code>BiseoCore</code> (pure Swift library with a <code>VaultFileSystem</code> abstraction) and the native SwiftUI + AppKit desktop UI &mdash; engineered so future filesystem encryption, cloud sync, and integrations layer on without lock-in.
+              Built on <code>BiseoCore</code> with optional per-file AES-256-GCM vault encryption (Touch ID &amp; recovery keys), two-way Cloud Sync (iCloud Drive/Folder, S3, WebDAV), and a <strong>Trash</strong> folder with configurable auto-purge (7-day default) and confirmation dialogs on all deletes.
             </p>
             <div class="pill-row">
-              <span class="pill">SwiftUI + AppKit</span>
+              <span class="pill">AES-256-GCM Encryption</span>
+              <span class="pill">Cloud Sync</span>
+              <span class="pill">Trash &amp; Auto-Purge</span>
               <span class="pill">Plain .md Vault</span>
-              <span class="pill">No Proprietary DB</span>
-              <span class="pill">Safe URL Handling</span>
             </div>
           </article>
         </div>
@@ -350,7 +350,7 @@
               <li>
                 <span class="check-dot" aria-hidden="true"></span>
                 <div>
-                  <strong>Apple Reminders &amp; Custom Plugins</strong> &mdash; Sync Markdown tasks two-way with macOS <code>Reminders.app</code> via EventKit (<code>/remind</code>, <code>/reminders</code>), or create and import custom <code>.json</code> plugins. All API keys stay in an owner-only <code>0600</code> file under <code>~/Library/Application Support/Biseo/credentials.json</code>.
+                  <strong>Apple Reminders, Apple Mail &amp; Custom Plugins</strong> &mdash; Sync Markdown tasks two-way with macOS <code>Reminders.app</code> (<code>/remind</code>, <code>/reminders</code>), capture emails and watched mailboxes from <code>Mail.app</code> (<code>/mail</code>, <code>⇧⌘E</code>), or create and import custom <code>.json</code> plugins. All API keys stay in an owner-only <code>0600</code> file under <code>~/Library/Application Support/Biseo/credentials.json</code>.
                 </div>
               </li>
             </ul>
@@ -507,7 +507,7 @@
           <details class="faq-item">
             <summary>Do I have to use AI or other plugins?</summary>
             <p>
-              No. Biseo works completely offline as a pure Markdown note, task, and file manager. Optional plugins (<strong>Biseo AI</strong>, <strong>Brave Search</strong>, <strong>Unsplash</strong>, <strong>Apple Reminders</strong>, and custom plugins) are disabled until you enable and configure them in <strong>Settings (<code>⌘,</code>) &rarr; Plugins</strong>.
+              No. Biseo works completely offline as a pure Markdown note, task, and file manager. Optional plugins (<strong>Biseo AI</strong>, <strong>Brave Search</strong>, <strong>Unsplash</strong>, <strong>Apple Reminders</strong>, <strong>Apple Mail</strong>, and custom plugins) are disabled until you enable and configure them in <strong>Settings (<code>⌘,</code>) &rarr; Plugins</strong>.
             </p>
           </details>
 
@@ -548,7 +548,7 @@
 
             <div class="hero-ctas">
               <a class="btn btn-primary btn-lg" href="https://github.com/knightlightdigital/Biseo/releases/latest" target="_blank" rel="noopener noreferrer">
-                Download Biseo v0.2.7
+                Download Biseo v0.2.8
               </a>
               <a class="btn btn-outline btn-lg" href="https://github.com/knightlightdigital/Biseo/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">
                 View Changelog

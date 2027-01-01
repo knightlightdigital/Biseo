@@ -16,6 +16,8 @@ public enum PaletteAppAction: Sendable {
     case importFiles
     case refreshVault
     case syncReminders
+    case captureSelectedEmails
+    case syncWatchedMailbox
     case insertMarkdownInActiveNote(String)
     case insertImageInActiveNote(relativePath: String, alt: String)
 }

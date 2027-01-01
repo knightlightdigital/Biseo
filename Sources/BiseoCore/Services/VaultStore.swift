@@ -17,6 +17,7 @@ public final class VaultStore {
     public private(set) var noteFolders: [String] = []
     public private(set) var storedFiles: [StoredFile] = []
     public private(set) var fileFolders: [String] = []
+    public private(set) var trashedItems: [TrashedItem] = []
     public var lastErrorMessage: String?
 
     // Encryption state
@@ -98,6 +99,7 @@ public final class VaultStore {
                 self.noteFolders = []
                 self.storedFiles = []
                 self.fileFolders = []
+                self.trashedItems = []
                 self.metadata = VaultMetadata(encryptionEnabled: true)
                 return
             }
@@ -111,7 +113,9 @@ public final class VaultStore {
             try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.metadataDirectory)
             try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.attachmentsDirectory)
             try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.filesDirectory)
+            try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.trashDirectory)
             loadMetadata()
+            purgeExpiredTrashItems()
             refreshAll()
 
             if seedSampleContentIfEmpty && notes.isEmpty {
@@ -129,6 +133,20 @@ public final class VaultStore {
         guard !isLocked else { return }
         reloadNotes()
         reloadStoredFiles()
+        reloadTrash()
+    }
+
+    /// Reloads vault state after external disk changes (such as a Cloud Sync pass).
+    /// Detects newly synced encryption manifests and refreshes metadata, notes, folders, and files.
+    public func reloadAfterExternalSync() {
+        if !isEncrypted && localFileSystem.fileExists(relativePath: VaultPaths.encryptionManifestFile) {
+            initializeVault(seedSampleContentIfEmpty: false)
+            return
+        }
+        guard !isLocked else { return }
+        loadMetadata()
+        purgeExpiredTrashItems()
+        refreshAll()
     }
 
     public func refreshStoredFiles() {
@@ -413,6 +431,10 @@ public final class VaultStore {
     public func createNoteFolder(named name: String, parentFolder: String = "") {
         let sanitized = sanitizeNoteFileName(name)
         let cleanParent = parentFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        if cleanParent.isEmpty && VaultPaths.reservedTopLevelDirectories.contains(sanitized) {
+            lastErrorMessage = "'\(sanitized)' is a reserved folder name."
+            return
+        }
         let rel = cleanParent.isEmpty ? sanitized : "\(cleanParent)/\(sanitized)"
         do {
             try fileSystem.ensureDirectoryExists(relativePath: rel)
@@ -658,11 +680,38 @@ public final class VaultStore {
         }
     }
 
-    public func deleteNote(at relativePath: String) {
+    /// Moves a Markdown note to the vault's `trash/` folder instead of permanently deleting it.
+    public func deleteNote(at relativePath: String, deletedAt: Date = Date()) {
+        guard fileSystem.fileExists(relativePath: relativePath) else { return }
+        let existingNote = note(at: relativePath)
+        let fileName = (relativePath as NSString).lastPathComponent
+        let fallbackTitle = (fileName as NSString).deletingPathExtension
+        let title = existingNote?.title ?? fallbackTitle
+        let wasPinned = isNotePinned(relativePath)
+        let fileSize = Int64((try? fileSystem.readData(relativePath: relativePath).count) ?? 0)
+
+        let id = UUID().uuidString
+        let trashRelPath = "\(VaultPaths.trashDirectory)/\(id)-\(fileName)"
+
         do {
-            try fileSystem.deleteItem(relativePath: relativePath)
-            removeNoteFromOrders(relativePath)
+            try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.trashDirectory)
+            try fileSystem.moveItem(fromRelativePath: relativePath, toRelativePath: trashRelPath)
+            removeNoteFromOrders(relativePath, save: false)
+            let item = TrashedItem(
+                id: id,
+                kind: .note,
+                originalRelativePath: relativePath,
+                trashRelativePath: trashRelPath,
+                title: title,
+                deletedAt: deletedAt,
+                fileSize: fileSize,
+                wasPinned: wasPinned,
+                storedFileRecord: nil
+            )
+            metadata.trashedItems.append(item)
+            saveMetadata()
             reloadNotes()
+            reloadTrash()
         } catch {
             lastErrorMessage = error.localizedDescription
         }
@@ -766,7 +815,7 @@ public final class VaultStore {
         saveMetadata()
     }
 
-    private func removeNoteFromOrders(_ relativePath: String) {
+    private func removeNoteFromOrders(_ relativePath: String, save: Bool = true) {
         var changed = false
         let pinnedBefore = metadata.pinnedNotePaths.count
         metadata.pinnedNotePaths.removeAll { $0 == relativePath }
@@ -784,7 +833,7 @@ public final class VaultStore {
                 changed = true
             }
         }
-        if changed {
+        if changed && save {
             saveMetadata()
         }
     }
@@ -948,6 +997,44 @@ public final class VaultStore {
 
     // MARK: - In-Built File Storage & Tagging
 
+    /// Imports a single external file into `files/<subfolder>/` and returns its vault-relative path.
+    public func importStoredFile(
+        from url: URL,
+        preferredFileName: String? = nil,
+        intoSubfolder subfolder: String = "",
+        tags: [String] = []
+    ) -> String? {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+            return nil
+        }
+
+        let cleanSub = subfolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let baseDir = cleanSub.isEmpty ? VaultPaths.filesDirectory : "\(VaultPaths.filesDirectory)/\(cleanSub)"
+        let normalizedTags = tags.map(TagNormalizer.normalize).filter { !$0.isEmpty }
+        let rawName = preferredFileName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileName = (rawName?.isEmpty == false ? rawName! : url.lastPathComponent)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+
+        do {
+            try fileSystem.ensureDirectoryExists(relativePath: baseDir)
+            let destPath = uniqueStoredFilePath(inDirectory: baseDir, fileName: fileName)
+            try fileSystem.copyExternalFile(from: url, toRelativePath: destPath)
+            if !normalizedTags.isEmpty {
+                var rec = metadata.fileRecords[destPath] ?? StoredFileMetadataRecord()
+                rec.tags = Array(Set(rec.tags + normalizedTags)).sorted()
+                metadata.fileRecords[destPath] = rec
+                saveMetadata()
+            }
+            reloadStoredFiles()
+            return destPath
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
     public func importStoredFiles(from urls: [URL], intoSubfolder subfolder: String = "", tags: [String] = []) {
         let cleanSub = subfolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         let baseDir = cleanSub.isEmpty ? VaultPaths.filesDirectory : "\(VaultPaths.filesDirectory)/\(cleanSub)"
@@ -1043,15 +1130,191 @@ public final class VaultStore {
         reloadStoredFiles()
     }
 
-    public func deleteStoredFile(at relativePath: String) {
+    /// Moves a stored file to the vault's `trash/` folder instead of permanently deleting it.
+    public func deleteStoredFile(at relativePath: String, deletedAt: Date = Date()) {
+        guard fileSystem.fileExists(relativePath: relativePath) else { return }
+        let existingFile = storedFiles.first { $0.relativePath == relativePath }
+        let fileName = (relativePath as NSString).lastPathComponent
+        let fileSize = existingFile?.fileSize ?? Int64((try? fileSystem.readData(relativePath: relativePath).count) ?? 0)
+
+        let id = UUID().uuidString
+        let trashRelPath = "\(VaultPaths.trashDirectory)/\(id)-\(fileName)"
+
         do {
-            try fileSystem.deleteItem(relativePath: relativePath)
-            metadata.fileRecords.removeValue(forKey: relativePath)
+            try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.trashDirectory)
+            try fileSystem.moveItem(fromRelativePath: relativePath, toRelativePath: trashRelPath)
+            let savedRecord = metadata.fileRecords.removeValue(forKey: relativePath)
+            let item = TrashedItem(
+                id: id,
+                kind: .file,
+                originalRelativePath: relativePath,
+                trashRelativePath: trashRelPath,
+                title: fileName,
+                deletedAt: deletedAt,
+                fileSize: fileSize,
+                wasPinned: false,
+                storedFileRecord: savedRecord
+            )
+            metadata.trashedItems.append(item)
             saveMetadata()
             reloadStoredFiles()
+            reloadTrash()
         } catch {
             lastErrorMessage = error.localizedDescription
         }
+    }
+
+    // MARK: - Trash Folder Management
+
+    /// Current auto-purge retention window in days (`0` = never auto-purge).
+    public var trashRetentionDays: Int {
+        metadata.trashRetentionDays
+    }
+
+    /// Updates the trash auto-purge timeframe in days (`0` disables automatic purging).
+    public func setTrashRetentionDays(_ days: Int) {
+        let clamped = max(0, days)
+        guard metadata.trashRetentionDays != clamped else { return }
+        metadata.trashRetentionDays = clamped
+        saveMetadata()
+    }
+
+    public func trashedItem(id: String) -> TrashedItem? {
+        trashedItems.first { $0.id == id }
+    }
+
+    /// Reads the plain Markdown contents of a trashed note for read-only preview.
+    public func previewMarkdown(for item: TrashedItem) -> String? {
+        guard item.kind == .note else { return nil }
+        return try? fileSystem.readString(relativePath: item.trashRelativePath)
+    }
+
+    /// Restores a trashed note or stored file back to its original location (or a non-colliding sibling name if occupied).
+    /// Returns the restored vault-relative path on success, or `nil` on failure.
+    @discardableResult
+    public func restoreTrashedItem(id: String) -> String? {
+        guard let index = metadata.trashedItems.firstIndex(where: { $0.id == id }) else {
+            return nil
+        }
+        let item = metadata.trashedItems[index]
+        guard fileSystem.fileExists(relativePath: item.trashRelativePath) else {
+            metadata.trashedItems.remove(at: index)
+            saveMetadata()
+            reloadTrash()
+            return nil
+        }
+
+        let originalDir = (item.originalRelativePath as NSString).deletingLastPathComponent
+        let originalFileName = (item.originalRelativePath as NSString).lastPathComponent
+        let destination = uniquePath(inFolder: originalDir, fileName: originalFileName)
+
+        do {
+            if !originalDir.isEmpty {
+                try fileSystem.ensureDirectoryExists(relativePath: originalDir)
+            }
+            try fileSystem.moveItem(fromRelativePath: item.trashRelativePath, toRelativePath: destination)
+            metadata.trashedItems.remove(at: index)
+
+            switch item.kind {
+            case .note:
+                if item.wasPinned && !metadata.pinnedNotePaths.contains(destination) {
+                    metadata.pinnedNotePaths.insert(destination, at: 0)
+                }
+                saveMetadata()
+                reloadNotes()
+            case .file:
+                if let record = item.storedFileRecord {
+                    metadata.fileRecords[destination] = record
+                }
+                saveMetadata()
+                reloadStoredFiles()
+            }
+
+            reloadTrash()
+            return destination
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Permanently deletes a single item from Trash. This cannot be undone.
+    public func permanentlyDeleteTrashedItem(id: String) {
+        guard let index = metadata.trashedItems.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        let item = metadata.trashedItems[index]
+        do {
+            try fileSystem.deleteItem(relativePath: item.trashRelativePath)
+            metadata.trashedItems.remove(at: index)
+            saveMetadata()
+            reloadTrash()
+        } catch {
+            lastErrorMessage = error.localizedDescription
+        }
+    }
+
+    /// Permanently deletes all items currently in Trash. This cannot be undone.
+    public func emptyTrash() {
+        do {
+            for item in metadata.trashedItems {
+                try? fileSystem.deleteItem(relativePath: item.trashRelativePath)
+            }
+            if fileSystem.isDirectory(relativePath: VaultPaths.trashDirectory) {
+                let leftovers = (try? fileSystem.listFilesRecursively(under: VaultPaths.trashDirectory)) ?? []
+                for entry in leftovers {
+                    try? fileSystem.deleteItem(relativePath: entry.relativePath)
+                }
+            }
+            metadata.trashedItems.removeAll()
+            saveMetadata()
+            reloadTrash()
+        }
+    }
+
+    /// Permanently removes any trashed items older than `trashRetentionDays` relative to `now`.
+    /// Returns the number of purged items.
+    @discardableResult
+    public func purgeExpiredTrashItems(now: Date = Date()) -> Int {
+        guard !isLocked else { return 0 }
+        let retention = metadata.trashRetentionDays
+        guard retention > 0 else { return 0 }
+
+        var remaining: [TrashedItem] = []
+        var purgedCount = 0
+
+        for item in metadata.trashedItems {
+            if item.isExpired(retentionDays: retention, now: now) {
+                try? fileSystem.deleteItem(relativePath: item.trashRelativePath)
+                purgedCount += 1
+            } else {
+                remaining.append(item)
+            }
+        }
+
+        if purgedCount > 0 {
+            metadata.trashedItems = remaining
+            saveMetadata()
+            reloadTrash()
+        }
+        return purgedCount
+    }
+
+    private func reloadTrash() {
+        var validItems: [TrashedItem] = []
+        var pruned = false
+        for item in metadata.trashedItems {
+            if fileSystem.fileExists(relativePath: item.trashRelativePath) {
+                validItems.append(item)
+            } else {
+                pruned = true
+            }
+        }
+        if pruned {
+            metadata.trashedItems = validItems
+            saveMetadata()
+        }
+        self.trashedItems = validItems.sorted { $0.deletedAt > $1.deletedAt }
     }
 
     public func resolvedURL(for relativePath: String) -> URL {
@@ -1171,6 +1434,7 @@ public final class VaultStore {
         noteFolders = []
         storedFiles = []
         fileFolders = []
+        trashedItems = []
         metadata = VaultMetadata(encryptionEnabled: true)
         isLocked = true
     }
@@ -1289,7 +1553,9 @@ public final class VaultStore {
         try? encFS.ensureDirectoryExists(relativePath: VaultPaths.metadataDirectory)
         try? encFS.ensureDirectoryExists(relativePath: VaultPaths.attachmentsDirectory)
         try? encFS.ensureDirectoryExists(relativePath: VaultPaths.filesDirectory)
+        try? encFS.ensureDirectoryExists(relativePath: VaultPaths.trashDirectory)
         loadMetadata()
+        purgeExpiredTrashItems()
         refreshAll()
     }
 

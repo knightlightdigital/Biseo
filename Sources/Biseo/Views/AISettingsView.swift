@@ -31,6 +31,29 @@ struct AISettingsView: View {
     @State private var useCustomVideoModelInput: Bool = false
 
     @State private var mediaStatusMessage: String?
+    @State private var pendingClearKeyTarget: ClearKeyTarget?
+
+    private enum ClearKeyTarget: Identifiable {
+        case primary
+        case image
+        case video
+
+        var id: String {
+            switch self {
+            case .primary: return "primary"
+            case .image: return "image"
+            case .video: return "video"
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .primary: return "AI provider API key"
+            case .image: return "dedicated Image API key"
+            case .video: return "dedicated Video API key"
+            }
+        }
+    }
 
     private static let customModelSentinel = "__biseo_custom_model__"
     private let client = AIAgentClient()
@@ -213,7 +236,7 @@ struct AISettingsView: View {
 
                     if hasStoredKey {
                         Button("Clear Key", role: .destructive) {
-                            clearKey()
+                            pendingClearKeyTarget = .primary
                         }
                     }
 
@@ -362,7 +385,7 @@ struct AISettingsView: View {
 
                     if hasStoredImageKey {
                         Button("Clear Image Key", role: .destructive) {
-                            clearMediaKey(.image)
+                            pendingClearKeyTarget = .image
                         }
                     }
 
@@ -478,7 +501,7 @@ struct AISettingsView: View {
 
                     if hasStoredVideoKey {
                         Button("Clear Video Key", role: .destructive) {
-                            clearMediaKey(.video)
+                            pendingClearKeyTarget = .video
                         }
                     }
 
@@ -520,6 +543,31 @@ struct AISettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .alert(
+            "Clear API Key",
+            isPresented: Binding(
+                get: { pendingClearKeyTarget != nil },
+                set: { if !$0 { pendingClearKeyTarget = nil } }
+            ),
+            presenting: pendingClearKeyTarget
+        ) { target in
+            Button("Cancel", role: .cancel) {
+                pendingClearKeyTarget = nil
+            }
+            Button("Clear Key", role: .destructive) {
+                switch target {
+                case .primary:
+                    clearKey()
+                case .image:
+                    clearMediaKey(.image)
+                case .video:
+                    clearMediaKey(.video)
+                }
+                pendingClearKeyTarget = nil
+            }
+        } message: { target in
+            Text("Remove the saved \(target.label)?")
+        }
         .onAppear {
             loadStoredKeyForCurrentPreset()
             loadStoredMediaKeys()

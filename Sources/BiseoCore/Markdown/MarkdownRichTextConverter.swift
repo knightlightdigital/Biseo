@@ -61,15 +61,15 @@ public enum MarkdownRichTextConverter {
         return "https://\(trimmed)"
     }
 
-    /// Returns a validated external `URL` restricted to safe schemes (`http`, `https`, and `mailto`).
-    /// Blocks potentially unsafe schemes such as `file://`, `javascript:`, or custom app handlers.
+    /// Returns a validated external `URL` restricted to safe schemes (`http`, `https`, `mailto`, and `message`).
+    /// Blocks potentially unsafe schemes such as `file://`, `javascript:`, or arbitrary custom app handlers.
     public static func safeExternalURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         // Reject explicit non-allowlisted schemes like `javascript:...` or `data:...` before normalization.
         if let colonIndex = trimmed.firstIndex(of: ":"), !trimmed[..<colonIndex].contains("/"), !trimmed[..<colonIndex].contains(".") {
             let explicitScheme = trimmed[..<colonIndex].lowercased()
-            guard explicitScheme == "http" || explicitScheme == "https" || explicitScheme == "mailto" else {
+            guard explicitScheme == "http" || explicitScheme == "https" || explicitScheme == "mailto" || explicitScheme == "message" else {
                 return nil
             }
         }
@@ -83,6 +83,12 @@ public enum MarkdownRichTextConverter {
             guard let host = url.host, !host.isEmpty else { return nil }
             return url
         case "mailto":
+            return url
+        case "message":
+            guard normalized.lowercased().hasPrefix("message://"),
+                  normalized.count > "message://".count else {
+                return nil
+            }
             return url
         default:
             return nil

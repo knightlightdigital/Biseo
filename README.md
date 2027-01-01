@@ -46,7 +46,13 @@ A native MacOS desktop note and task app built with Swift, SwiftUI, and AppKit o
    - **Custom Plugins**: Create custom slash commands and Command Palette actions in Settings or import a `.json` plugin manifest. All plugin API keys are stored locally in an owner-only `0600` credentials file under `~/Library/Application Support/Biseo/credentials.json` (never written to vault files, with automatic migration from macOS Keychain). See [PLUGINS.md](PLUGINS.md) for the full plugin reference.
 
 7. **Standard CSS Color Schemes**
-   - Ships with **Biseo Hanji** (warm paper `#FAF8F4`, sumi charcoal `#4F4C47`, muted brass `#C9AC86`) and **Biseo Sumi (Dark)** matching the Biseo icon.
+   - Ships with 19 built-in CSS color schemes grouped into Light & Dark families (with an optional **Follow System Appearance** toggle to match macOS's light/dark schedule):
+     - **Biseo**: Biseo Hanji *(Default, Light)*, Biseo Sumi *(Dark)*
+     - **Ayu**: Ayu Light, Ayu Dark, Ayu Mirage *(Dark)*
+     - **Catppuccin**: Catppuccin Latte *(Light)*, Catppuccin Frappé *(Dark)*, Catppuccin Macchiato *(Dark)*, Catppuccin Mocha *(Dark)*
+     - **Dainty**: Dainty Light, Dainty Dark
+     - **GitHub**: GitHub Light, GitHub Dark
+     - **Standalone Dark Themes**: Atom One Dark, Dracula, Houston, Matcha, Night Owl, Tokyo Night
    - Themes are standard `.css` files using `:root { --biseo-*: ...; }` variables — import or contribute new schemes in **Settings (`⌘,`) → Appearance**. See [THEMES.md](THEMES.md) for the full CSS variable reference.
 
 ## Architecture (Extensible for Future Phases)

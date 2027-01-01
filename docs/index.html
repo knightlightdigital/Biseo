@@ -328,29 +328,29 @@
       <div class="container">
         <div class="split-layout">
           <div class="split-content">
-            <p class="section-eyebrow">Optional Intelligence</p>
-            <h2 class="section-title">Bring Your Own Key AI &mdash; silent until you want it.</h2>
+            <p class="section-eyebrow">Modular Plugins</p>
+            <h2 class="section-title">Optional plugins &mdash; silent until you enable them.</h2>
             <p class="section-desc">
-              AI controls stay completely hidden unless you configure a provider in <strong>Settings (<code>⌘,</code>) &rarr; AI Agent</strong>. When enabled, press <code>⌘K</code> or click <strong>Ask AI</strong> to draft, continue, summarize, extract tasks, or generate images and videos directly into your notes.
+              Every integration lives in <strong>Settings (<code>⌘,</code>) &rarr; Plugins</strong>, cleanly separated from Biseo&rsquo;s offline Markdown core. Toggle built-in plugins on only when you want them, or add your own via JSON manifests or Swift.
             </p>
 
             <ul class="feature-list">
               <li>
                 <span class="check-dot" aria-hidden="true"></span>
                 <div>
-                  <strong>Multi-Provider Presets</strong> &mdash; Built-in support for OpenRouter, OpenAI, Anthropic (Claude), Google Gemini, Ollama (Local), and any custom OpenAI-compatible endpoint.
+                  <strong>Biseo AI (BYOK)</strong> &mdash; OpenRouter, OpenAI, Anthropic (Claude), Google Gemini, Ollama (Local), and custom OpenAI-compatible endpoints with text, image, and video models via <code>⌘K</code> and slash commands.
                 </div>
               </li>
               <li>
                 <span class="check-dot" aria-hidden="true"></span>
                 <div>
-                  <strong>Text, Image &amp; Video Models</strong> &mdash; Dedicated image and video provider dropdowns with live OpenRouter model catalog refresh and optional separate media API keys.
+                  <strong>Brave Search &amp; Unsplash</strong> &mdash; Search the web with your Brave Search API key (<code>/brave</code>, <code>/bravelink</code>) or browse and hotlink high-resolution Unsplash photography (<code>/unsplash</code>, <code>/unsplashpick</code>) with automatic photographer attribution.
                 </div>
               </li>
               <li>
                 <span class="check-dot" aria-hidden="true"></span>
                 <div>
-                  <strong>Local-Only Credential Storage</strong> &mdash; Keys live in an owner-only <code>0600</code> file under <code>~/Library/Application Support/Biseo/credentials.json</code> &mdash; never written into your vault.
+                  <strong>Apple Reminders &amp; Custom Plugins</strong> &mdash; Sync Markdown tasks two-way with macOS <code>Reminders.app</code> via EventKit (<code>/remind</code>, <code>/reminders</code>), or create and import custom <code>.json</code> plugins. All API keys stay in an owner-only <code>0600</code> file under <code>~/Library/Application Support/Biseo/credentials.json</code>.
                 </div>
               </li>
             </ul>
@@ -366,28 +366,28 @@
               </div>
               <div class="command-list">
                 <div class="command-row">
-                  <span class="command-trigger">/h1</span>
-                  <span class="command-desc">Insert heading, bold, italic, code, or Markdown table</span>
+                  <span class="command-trigger">/brave</span>
+                  <span class="command-desc">Search the web via Brave Search and insert formatted Markdown results</span>
                 </div>
                 <div class="command-row">
-                  <span class="command-trigger">/url</span>
-                  <span class="command-desc">Insert external <code>[text](url)</code> link with Easy Mode round-trip</span>
+                  <span class="command-trigger">/unsplashpick</span>
+                  <span class="command-desc">Browse Unsplash photos and insert hotlinked images with attribution</span>
                 </div>
                 <div class="command-row">
-                  <span class="command-trigger">/image</span>
-                  <span class="command-desc">Pick a local image or generate one into <code>attachments/</code></span>
+                  <span class="command-trigger">/remind</span>
+                  <span class="command-desc">Create an Apple Reminder (<code>@YYYY-MM-DD</code>) synced with your notes</span>
                 </div>
                 <div class="command-row">
                   <span class="command-trigger">⌘K</span>
-                  <span class="command-desc">Ask AI to draft, summarize, or extract Markdown tasks</span>
+                  <span class="command-desc">Ask Biseo AI to draft, summarize, extract tasks, or generate media</span>
                 </div>
                 <div class="command-row">
                   <span class="command-trigger">⇧⌘P</span>
-                  <span class="command-desc">Run workspace actions from built-in &amp; Swift <code>BiseoPlugin</code> modules</span>
+                  <span class="command-desc">Run workspace actions from built-in, JSON, &amp; Swift <code>BiseoPlugin</code> modules</span>
                 </div>
               </div>
               <div class="code-card-footer">
-                <span>Extensible via <code>BiseoPlugin</code> in <code>BiseoCore</code></span>
+                <span>Extensible via JSON manifests &amp; <code>BiseoPlugin</code> in <code>BiseoCore</code></span>
                 <a href="https://github.com/knightlightdigital/Biseo/blob/main/PLUGINS.md" target="_blank" rel="noopener noreferrer">Read PLUGINS.md &rarr;</a>
               </div>
             </div>
@@ -505,16 +505,16 @@
           </details>
 
           <details class="faq-item">
-            <summary>Do I have to use the AI features?</summary>
+            <summary>Do I have to use AI or other plugins?</summary>
             <p>
-              No. Biseo works completely offline as a pure Markdown note, task, and file manager. The <strong>Ask AI</strong> button, AI slash commands, and AI Command Palette actions stay hidden unless you configure an API key in Settings.
+              No. Biseo works completely offline as a pure Markdown note, task, and file manager. Optional plugins (<strong>Biseo AI</strong>, <strong>Brave Search</strong>, <strong>Unsplash</strong>, <strong>Apple Reminders</strong>, and custom plugins) are disabled until you enable and configure them in <strong>Settings (<code>⌘,</code>) &rarr; Plugins</strong>.
             </p>
           </details>
 
           <details class="faq-item">
-            <summary>How are my AI API keys stored?</summary>
+            <summary>How are my plugin and AI API keys stored?</summary>
             <p>
-              Your keys are saved locally in an owner-only (<code>0600</code>) file at <code>~/Library/Application Support/Biseo/credentials.json</code> and are never written to your Markdown vault. You can also connect a local Ollama instance with no external cloud provider.
+              All plugin API keys (AI providers, Brave Search, Unsplash, and custom plugins) are saved locally in an owner-only (<code>0600</code>) file at <code>~/Library/Application Support/Biseo/credentials.json</code> and are never written to your Markdown vault. You can also connect a local Ollama instance with no external cloud provider.
             </p>
           </details>
 

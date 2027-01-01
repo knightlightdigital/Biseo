@@ -37,10 +37,13 @@ A native MacOS desktop note and task app built with Swift, SwiftUI, and AppKit o
 5. **In-Built File Storage & Tagging**
    - Dedicated **Files** storage (`files/` inside the vault) with drag-and-drop import, subfolders, `#tag` assignment & filtering, file category filtering, and native macOS QuickLook preview.
 
-6. **BYOK AI Writing Agent (OpenRouter & Multi-Provider)**
-   - Configure your own API key in **Settings (`⌘,`) → AI Agent** (stored locally in an owner-only `0600` credentials file under `~/Library/Application Support/Biseo/credentials.json`, never written to vault files, with automatic migration from macOS Keychain).
-   - Built-in presets for **OpenRouter** (default), **OpenAI**, **Anthropic (Claude)**, **Google Gemini**, **Ollama (Local)**, and any **Custom OpenAI-Compatible** endpoint.
-   - Trigger from any note via the **Ask AI** button in the formatting bar or **`⌘K`** to draft, continue, summarize, or extract tasks and insert formatted Markdown directly into Easy or Pro mode.
+6. **Optional Plugins (AI, Brave Search, Unsplash, Apple Reminders & Custom Plugins)**
+   - Optional plugins are cleanly separated from Biseo's core features and managed in **Settings (`⌘,`) → Plugins** — enable only what you use.
+   - **Biseo AI (BYOK)**: Built-in presets for **OpenRouter** (default), **OpenAI**, **Anthropic (Claude)**, **Google Gemini**, **Ollama (Local)**, and any **Custom OpenAI-Compatible** endpoint. Trigger via **Ask AI**, **`⌘K`**, or slash commands (`/ai`, `/quote`, `/image`, `/video`, `/summarize`, `/tasks`, `/continue`).
+   - **Brave Search**: Search the web with your Brave Search API key directly from a note using `/brave`, `/bravelink`, or Command Palette actions (`⇧⌘P`).
+   - **Unsplash**: Search, browse visually (`/unsplashpick`), or insert hotlinked high-resolution photography (`/unsplash`, `/unsplashrandom`) with automatic photographer and Unsplash attribution.
+   - **Apple Reminders**: Connect to macOS `Reminders.app` via EventKit for two-way or one-way task sync with your Markdown notes, plus `/remind` (with `@YYYY-MM-DD` due dates) and `/reminders`.
+   - **Custom Plugins**: Create custom slash commands and Command Palette actions in Settings or import a `.json` plugin manifest. All plugin API keys are stored locally in an owner-only `0600` credentials file under `~/Library/Application Support/Biseo/credentials.json` (never written to vault files, with automatic migration from macOS Keychain). See [PLUGINS.md](PLUGINS.md) for the full plugin reference.
 
 7. **Standard CSS Color Schemes**
    - Ships with **Biseo Hanji** (warm paper `#FAF8F4`, sumi charcoal `#4F4C47`, muted brass `#C9AC86`) and **Biseo Sumi (Dark)** matching the Biseo icon.

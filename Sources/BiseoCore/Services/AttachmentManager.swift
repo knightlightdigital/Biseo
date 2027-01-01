@@ -20,10 +20,23 @@ public final class AttachmentManager: Sendable {
     }
 
     /// Copies an external image file into `attachments/` and returns its relative vault path.
-    public func importImageFile(from sourceURL: URL) throws -> String {
-        let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
-        let baseName = sourceURL.deletingPathExtension().lastPathComponent
-        let data = try Data(contentsOf: sourceURL)
+    /// When `allowedDirectory` is provided, rejects any path (including symlinks) that resolves outside it.
+    public func importImageFile(from sourceURL: URL, allowedDirectory: URL? = nil) throws -> String {
+        guard sourceURL.isFileURL else {
+            throw AttachmentError.invalidSourcePath(sourceURL.absoluteString)
+        }
+        let resolvedURL = sourceURL.resolvingSymlinksInPath().standardizedFileURL
+        if let allowedDirectory {
+            let resolvedBase = allowedDirectory.resolvingSymlinksInPath().standardizedFileURL
+            let basePrefix = resolvedBase.path.hasSuffix("/") ? resolvedBase.path : resolvedBase.path + "/"
+            guard resolvedURL.path.hasPrefix(basePrefix) else {
+                throw AttachmentError.invalidSourcePath(sourceURL.path)
+            }
+        }
+        let rawExt = resolvedURL.pathExtension.lowercased()
+        let ext = rawExt.isEmpty ? "png" : rawExt
+        let baseName = resolvedURL.deletingPathExtension().lastPathComponent
+        let data = try Data(contentsOf: resolvedURL)
         return try saveImageData(data, fileExtension: ext, preferredName: baseName)
     }
 
@@ -32,16 +45,23 @@ public final class AttachmentManager: Sendable {
         try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.attachmentsDirectory)
 
         let sanitized = sanitizeFilename(preferredName)
+        let safeExtension = sanitizeExtension(fileExtension)
         let timestamp = Self.timestampString()
-        var candidate = "\(VaultPaths.attachmentsDirectory)/\(timestamp)-\(sanitized).\(fileExtension)"
+        var candidate = "\(VaultPaths.attachmentsDirectory)/\(timestamp)-\(sanitized).\(safeExtension)"
         var counter = 1
         while fileSystem.fileExists(relativePath: candidate) {
-            candidate = "\(VaultPaths.attachmentsDirectory)/\(timestamp)-\(sanitized)-\(counter).\(fileExtension)"
+            candidate = "\(VaultPaths.attachmentsDirectory)/\(timestamp)-\(sanitized)-\(counter).\(safeExtension)"
             counter += 1
         }
 
         try fileSystem.writeData(data, relativePath: candidate)
         return candidate
+    }
+
+    private func sanitizeExtension(_ raw: String) -> String {
+        let cleaned = raw.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+        let result = String(cleaned.map(Character.init))
+        return result.isEmpty ? "png" : String(result.prefix(10))
     }
 
     private func sanitizeFilename(_ raw: String) -> String {
@@ -64,11 +84,14 @@ public final class AttachmentManager: Sendable {
 
 public enum AttachmentError: LocalizedError, Sendable {
     case unableToEncodeImage
+    case invalidSourcePath(String)
 
     public var errorDescription: String? {
         switch self {
         case .unableToEncodeImage:
             return "Unable to encode image to PNG data."
+        case .invalidSourcePath(let path):
+            return "Invalid or disallowed attachment source path: \(path)"
         }
     }
 }

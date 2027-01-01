@@ -572,4 +572,60 @@ struct BiseoCoreTests {
         #expect(!reloaded.isNotePinned(second.relativePath))
         #expect(reloaded.note(at: third.relativePath) != nil)
     }
+
+    @Test("MarkdownImporter and AttachmentManager block path traversal and symlink escapes")
+    @MainActor
+    func blocksPathTraversalOnMarkdownImageImport() throws {
+        let vaultDir = try makeTempDir()
+        let workspaceDir = try makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: vaultDir)
+            try? FileManager.default.removeItem(at: workspaceDir)
+        }
+
+        let importDir = workspaceDir.appendingPathComponent("ImportBundle", isDirectory: true)
+        try FileManager.default.createDirectory(at: importDir, withIntermediateDirectories: true)
+
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+        // Image outside the imported directory
+        let outsideImage = workspaceDir.appendingPathComponent("secret.png")
+        try pngBytes.write(to: outsideImage)
+
+        // Symlink inside the imported directory pointing outside
+        let escapingSymlink = importDir.appendingPathComponent("escape.png")
+        try FileManager.default.createSymbolicLink(at: escapingSymlink, withDestinationURL: outsideImage)
+
+        // Legitimate image inside the imported directory
+        let validImage = importDir.appendingPathComponent("valid.png")
+        try pngBytes.write(to: validImage)
+
+        let md = """
+        # Import Test
+        ![traversal](../secret.png)
+        ![absolute](\(outsideImage.path))
+        ![symlink](escape.png)
+        ![valid](valid.png)
+        """
+        try md.write(to: importDir.appendingPathComponent("Note.md"), atomically: true, encoding: .utf8)
+
+        let store = VaultStore(vaultURL: vaultDir, seedSampleContentIfEmpty: false)
+        let summary = try #require(store.importMarkdown(from: [importDir]))
+
+        // Only the legitimate in-directory image should be imported
+        #expect(summary.importedNotesCount == 1)
+        #expect(summary.importedAttachmentsCount == 1)
+
+        let importedNote = try #require(store.note(at: "ImportBundle/Note.md"))
+        #expect(importedNote.body.contains("![traversal](../secret.png)"))
+        #expect(importedNote.body.contains("![symlink](escape.png)"))
+        #expect(importedNote.body.contains("![valid](attachments/"))
+
+        // AttachmentManager directly enforces allowedDirectory containment
+        #expect(throws: AttachmentError.self) {
+            _ = try store.attachmentManager.importImageFile(from: outsideImage, allowedDirectory: importDir)
+        }
+        #expect(throws: AttachmentError.self) {
+            _ = try store.attachmentManager.importImageFile(from: escapingSymlink, allowedDirectory: importDir)
+        }
+    }
 }

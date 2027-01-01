@@ -39,7 +39,8 @@ public final class MarkdownImporter: Sendable {
             } else if Self.supportedMarkdownExtensions.contains(url.pathExtension.lowercased()) {
                 let (notePath, images) = try importSingleMarkdownFile(
                     at: url,
-                    destinationRelativeFolder: targetFolder
+                    destinationRelativeFolder: targetFolder,
+                    allowedRoot: url.deletingLastPathComponent()
                 )
                 importedNotes.append(notePath)
                 importedImages += images
@@ -83,7 +84,8 @@ public final class MarkdownImporter: Sendable {
 
             let (notePath, imgCount) = try importSingleMarkdownFile(
                 at: standardized,
-                destinationRelativeFolder: destFolder
+                destinationRelativeFolder: destFolder,
+                allowedRoot: sourceDir
             )
             importedNotes.append(notePath)
             importedImages += imgCount
@@ -92,12 +94,20 @@ public final class MarkdownImporter: Sendable {
         return (importedNotes, importedImages)
     }
 
-    private func importSingleMarkdownFile(at sourceURL: URL, destinationRelativeFolder: String) throws -> (String, Int) {
+    private func importSingleMarkdownFile(
+        at sourceURL: URL,
+        destinationRelativeFolder: String,
+        allowedRoot: URL
+    ) throws -> (String, Int) {
         let rawContent = try String(contentsOf: sourceURL, encoding: .utf8)
         let sourceDir = sourceURL.deletingLastPathComponent()
 
         // Rewrite relative image links and copy referenced images into `attachments/`.
-        let (rewrittenContent, copiedImagesCount) = rewriteAndCopyImages(in: rawContent, relativeTo: sourceDir)
+        let (rewrittenContent, copiedImagesCount) = rewriteAndCopyImages(
+            in: rawContent,
+            relativeTo: sourceDir,
+            allowedRoot: allowedRoot
+        )
 
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
         let uniqueRelPath = uniqueNotePath(folder: destinationRelativeFolder, baseName: baseName)
@@ -106,10 +116,17 @@ public final class MarkdownImporter: Sendable {
         return (uniqueRelPath, copiedImagesCount)
     }
 
-    private func rewriteAndCopyImages(in markdown: String, relativeTo sourceDir: URL) -> (String, Int) {
+    private func rewriteAndCopyImages(
+        in markdown: String,
+        relativeTo sourceDir: URL,
+        allowedRoot: URL
+    ) -> (String, Int) {
         let nsText = markdown as NSString
         let matches = Self.markdownImageRegex.matches(in: markdown, range: NSRange(location: 0, length: nsText.length))
         if matches.isEmpty { return (markdown, 0) }
+
+        let resolvedRoot = allowedRoot.resolvingSymlinksInPath().standardizedFileURL
+        let allowedRootPrefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
 
         var mutable = markdown
         var copiedCount = 0
@@ -119,19 +136,26 @@ public final class MarkdownImporter: Sendable {
             let alt = nsText.substring(with: match.range(at: 1))
             let rawPath = nsText.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespaces)
 
-            // Skip remote URLs
-            if rawPath.hasPrefix("http://") || rawPath.hasPrefix("https://") || rawPath.hasPrefix("data:") {
+            // Skip remote URLs and absolute/home paths
+            let lowerRaw = rawPath.lowercased()
+            if lowerRaw.hasPrefix("http://") || lowerRaw.hasPrefix("https://") || lowerRaw.hasPrefix("data:") || lowerRaw.hasPrefix("file://") {
                 continue
             }
 
             let decodedPath = rawPath.removingPercentEncoding ?? rawPath
-            let candidateURL = sourceDir.appendingPathComponent(decodedPath).standardizedFileURL
-            guard FileManager.default.fileExists(atPath: candidateURL.path),
+            if decodedPath.isEmpty || decodedPath.hasPrefix("/") || decodedPath.hasPrefix("~") {
+                continue
+            }
+
+            let candidateURL = sourceDir.appendingPathComponent(decodedPath).resolvingSymlinksInPath().standardizedFileURL
+            // Prevent path traversal or symlinks escaping the imported directory root.
+            guard candidateURL.path.hasPrefix(allowedRootPrefix),
+                  FileManager.default.fileExists(atPath: candidateURL.path),
                   Self.supportedImageExtensions.contains(candidateURL.pathExtension.lowercased()) else {
                 continue
             }
 
-            if let newVaultRelPath = try? attachmentManager.importImageFile(from: candidateURL) {
+            if let newVaultRelPath = try? attachmentManager.importImageFile(from: candidateURL, allowedDirectory: resolvedRoot) {
                 let replacement = "![\(alt)](\(newVaultRelPath))"
                 if let swiftRange = Range(match.range, in: mutable) {
                     mutable.replaceSubrange(swiftRange, with: replacement)

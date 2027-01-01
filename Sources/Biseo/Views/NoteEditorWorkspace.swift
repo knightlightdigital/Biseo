@@ -218,7 +218,7 @@ struct NoteEditorWorkspace: View {
                         NSWorkspace.shared.activateFileViewerSelecting([store.resolvedURL(for: note.relativePath)])
                     }
                     Button("Open in Default External App") {
-                        NSWorkspace.shared.open(store.resolvedURL(for: note.relativePath))
+                        NSWorkspace.shared.open(store.readableFileURL(for: note.relativePath))
                     }
                     Divider()
                     Button("Delete Note", role: .destructive) {
@@ -414,6 +414,7 @@ struct NoteEditorWorkspace: View {
             EasyMarkdownEditorRepresentable(
                 markdown: $draftBody,
                 vaultRootURL: store.vaultRootURL,
+                fileSystem: store.fileSystem,
                 theme: appState.activeTheme,
                 actionController: actionController,
                 slashSession: slashSession,
@@ -484,6 +485,7 @@ struct NoteEditorWorkspace: View {
                     attributedString: MarkdownRichTextConverter.attributedString(
                         from: draftBody,
                         vaultRootURL: store.vaultRootURL,
+                        fileSystem: store.fileSystem,
                         theme: appState.activeTheme
                     )
                 )
@@ -986,6 +988,7 @@ struct NoteEditorWorkspace: View {
 private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
     @Binding var markdown: String
     let vaultRootURL: URL
+    let fileSystem: VaultFileSystem
     let theme: BiseoTheme
     let actionController: EditorActionController
     let slashSession: SlashCommandSession
@@ -1128,7 +1131,12 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
 
         func loadMarkdown(_ md: String) {
             guard let textView else { return }
-            let rendered = MarkdownRichTextConverter.attributedString(from: md, vaultRootURL: parent.vaultRootURL, theme: parent.theme)
+            let rendered = MarkdownRichTextConverter.attributedString(
+                from: md,
+                vaultRootURL: parent.vaultRootURL,
+                fileSystem: parent.fileSystem,
+                theme: parent.theme
+            )
             textView.clearUndoHistory()
             textView.textStorage?.setAttributedString(rendered)
             lastSyncedMarkdown = md
@@ -1198,7 +1206,7 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
                     if relativePath.lowercased().hasPrefix("http://") || relativePath.lowercased().hasPrefix("https://") {
                         videoURL = URL(string: relativePath)
                     } else {
-                        videoURL = parent.vaultRootURL.appendingPathComponent(relativePath)
+                        videoURL = parent.fileSystem.readableFileURL(forRelativePath: relativePath)
                     }
                     if let videoURL {
                         pv.player = AVPlayer(url: videoURL)
@@ -1380,7 +1388,8 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
                 let attachmentStr = MarkdownRichTextConverter.makeImageAttachmentString(
                     alt: alt,
                     relativePath: relativePath,
-                    vaultRootURL: parent.vaultRootURL
+                    vaultRootURL: parent.vaultRootURL,
+                    fileSystem: parent.fileSystem
                 )
                 let insertion = NSMutableAttributedString(string: "\n")
                 insertion.append(attachmentStr)
@@ -1388,7 +1397,12 @@ private struct EasyMarkdownEditorRepresentable: NSViewRepresentable {
                 storage.replaceCharacters(in: selectedRange, with: insertion)
                 textView.setSelectedRange(NSRange(location: selectedRange.location + insertion.length, length: 0))
             case .insertMarkdown(let markdown):
-                let rendered = MarkdownRichTextConverter.attributedString(from: markdown, vaultRootURL: parent.vaultRootURL, theme: parent.theme)
+                let rendered = MarkdownRichTextConverter.attributedString(
+                    from: markdown,
+                    vaultRootURL: parent.vaultRootURL,
+                    fileSystem: parent.fileSystem,
+                    theme: parent.theme
+                )
                 let insertion = NSMutableAttributedString()
                 if selectedRange.location > 0 {
                     insertion.append(NSAttributedString(string: "\n", attributes: [.font: MarkdownRichTextConverter.bodyFont, .foregroundColor: parent.theme.text.nsColor]))

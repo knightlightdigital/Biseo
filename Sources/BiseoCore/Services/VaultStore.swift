@@ -19,18 +19,44 @@ public final class VaultStore {
     public private(set) var fileFolders: [String] = []
     public var lastErrorMessage: String?
 
+    // Encryption state
+    public private(set) var isEncrypted: Bool = false
+    public private(set) var isLocked: Bool = false
+    public private(set) var encryptionManifest: VaultEncryptionManifest?
+
+    private var localFileSystem: LocalVaultFileSystem
+    private var encryptedFileSystem: EncryptedVaultFileSystem?
+    private var activeMasterKey: VaultMasterKey?
+    private let keyStorage: any VaultKeyStorage
+    private let kdfIterations: Int
+
     public var vaultRootURL: URL {
-        fileSystem.rootURL
+        localFileSystem.rootURL
     }
 
-    public init(vaultURL: URL? = nil, seedSampleContentIfEmpty: Bool = true) {
+    public var canUnlockWithKeychain: Bool {
+        guard isEncrypted, let manifest = encryptionManifest, manifest.keychainUnlockEnabled else {
+            return false
+        }
+        return keyStorage.hasMasterKey(forVaultID: manifest.vaultID)
+    }
+
+    public init(
+        vaultURL: URL? = nil,
+        seedSampleContentIfEmpty: Bool = true,
+        keyStorage: any VaultKeyStorage = KeychainVaultKeyStorage(),
+        kdfIterations: Int = VaultEncryptionManifest.defaultKDFIterations
+    ) {
         let resolvedURL = vaultURL ?? Self.defaultVaultURL()
         let fs = LocalVaultFileSystem(rootURL: resolvedURL)
         let attachments = AttachmentManager(fileSystem: fs)
+        self.localFileSystem = fs
         self.fileSystem = fs
         self.attachmentManager = attachments
         self.importer = MarkdownImporter(fileSystem: fs, attachmentManager: attachments)
         self.metadata = VaultMetadata()
+        self.keyStorage = keyStorage
+        self.kdfIterations = kdfIterations
 
         initializeVault(seedSampleContentIfEmpty: seedSampleContentIfEmpty)
     }
@@ -46,8 +72,13 @@ public final class VaultStore {
     }
 
     public func switchVault(to newURL: URL) {
+        encryptedFileSystem?.purgeTemporaryFiles()
+        encryptedFileSystem = nil
+        activeMasterKey = nil
+
         UserDefaults.standard.set(newURL.path, forKey: "biseo.vaultPath")
         let fs = LocalVaultFileSystem(rootURL: newURL)
+        self.localFileSystem = fs
         self.fileSystem = fs
         self.attachmentManager = AttachmentManager(fileSystem: fs)
         self.importer = MarkdownImporter(fileSystem: fs, attachmentManager: self.attachmentManager)
@@ -57,7 +88,26 @@ public final class VaultStore {
 
     private func initializeVault(seedSampleContentIfEmpty: Bool) {
         do {
-            try fileSystem.ensureDirectoryExists(relativePath: "")
+            try localFileSystem.ensureDirectoryExists(relativePath: "")
+            if localFileSystem.fileExists(relativePath: VaultPaths.encryptionManifestFile) {
+                let manifest = try loadEncryptionManifest()
+                self.encryptionManifest = manifest
+                self.isEncrypted = true
+                self.isLocked = true
+                self.notes = []
+                self.noteFolders = []
+                self.storedFiles = []
+                self.fileFolders = []
+                self.metadata = VaultMetadata(encryptionEnabled: true)
+                return
+            }
+
+            self.encryptionManifest = nil
+            self.isEncrypted = false
+            self.isLocked = false
+            self.activeMasterKey = nil
+            self.encryptedFileSystem = nil
+
             try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.metadataDirectory)
             try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.attachmentsDirectory)
             try fileSystem.ensureDirectoryExists(relativePath: VaultPaths.filesDirectory)
@@ -76,11 +126,13 @@ public final class VaultStore {
     // MARK: - Reload / Indexing
 
     public func refreshAll() {
+        guard !isLocked else { return }
         reloadNotes()
         reloadStoredFiles()
     }
 
     public func refreshStoredFiles() {
+        guard !isLocked else { return }
         reloadStoredFiles()
     }
 
@@ -1004,6 +1056,282 @@ public final class VaultStore {
 
     public func resolvedURL(for relativePath: String) -> URL {
         fileSystem.resolvedURL(forRelativePath: relativePath)
+    }
+
+    /// Returns a URL readable by macOS frameworks (QuickLook, AVPlayer, NSWorkspace).
+    /// For encrypted vaults, materializes a decrypted copy in an owner-only temporary session directory.
+    public func readableFileURL(for relativePath: String) -> URL {
+        fileSystem.readableFileURL(forRelativePath: relativePath)
+    }
+
+    /// Removes any decrypted temporary preview files created while the vault was unlocked.
+    public func purgeDecryptedTemporaryFiles() {
+        encryptedFileSystem?.purgeTemporaryFiles()
+    }
+
+    // MARK: - Vault Encryption Lifecycle
+
+    /// Encrypts all existing vault files in-place using per-file AES-256-GCM and returns the generated recovery key.
+    @discardableResult
+    public func enableEncryption(passphrase: String, saveToKeychain: Bool = false) throws -> String {
+        guard !isEncrypted else {
+            throw VaultEncryptionError.vaultAlreadyEncrypted
+        }
+
+        let (manifest, masterKey, recoveryKey) = try VaultCrypto.createManifest(
+            passphrase: passphrase,
+            kdfIterations: kdfIterations,
+            keychainUnlockEnabled: saveToKeychain
+        )
+
+        // Ensure metadata exists and reflects encryption state before encrypting all files.
+        metadata.encryptionEnabled = true
+        saveMetadata()
+
+        let pathsToEncrypt = try collectEncryptableFilePaths()
+        for path in pathsToEncrypt {
+            let raw = try localFileSystem.readData(relativePath: path)
+            if !VaultCrypto.isEncryptedFileData(raw) {
+                let encrypted = try VaultCrypto.encryptFileData(raw, using: masterKey, vaultID: manifest.vaultID)
+                try localFileSystem.writeData(encrypted, relativePath: path)
+            }
+        }
+
+        try writeEncryptionManifest(manifest)
+
+        if saveToKeychain {
+            do {
+                try keyStorage.saveMasterKey(masterKey, forVaultID: manifest.vaultID)
+            } catch {
+                // Keep encryption active even if Keychain save fails; update manifest flag cleanly.
+                var fallbackManifest = manifest
+                fallbackManifest.keychainUnlockEnabled = false
+                try? writeEncryptionManifest(fallbackManifest)
+                completeUnlock(with: masterKey, manifest: fallbackManifest)
+                throw error
+            }
+        }
+
+        completeUnlock(with: masterKey, manifest: manifest)
+        return recoveryKey
+    }
+
+    /// Unlocks an encrypted vault using the user's passphrase.
+    public func unlock(passphrase: String) throws {
+        guard isEncrypted, let manifest = encryptionManifest else {
+            throw VaultEncryptionError.vaultNotEncrypted
+        }
+        let masterKey = try VaultCrypto.unwrapMasterKey(from: manifest, passphrase: passphrase)
+        completeUnlock(with: masterKey, manifest: manifest)
+    }
+
+    /// Unlocks an encrypted vault using the recovery key.
+    public func unlock(recoveryKey: String) throws {
+        guard isEncrypted, let manifest = encryptionManifest else {
+            throw VaultEncryptionError.vaultNotEncrypted
+        }
+        let masterKey = try VaultCrypto.unwrapMasterKey(from: manifest, recoveryKey: recoveryKey)
+        completeUnlock(with: masterKey, manifest: manifest)
+    }
+
+    /// Unlocks an encrypted vault using the master key saved in macOS Keychain (optionally guarded by Touch ID / system password).
+    public func unlockWithKeychain(authenticateBiometrics: Bool = true) async throws {
+        guard isEncrypted, let manifest = encryptionManifest else {
+            throw VaultEncryptionError.vaultNotEncrypted
+        }
+        guard manifest.keychainUnlockEnabled else {
+            throw VaultEncryptionError.keychainError("Keychain unlock is not enabled for this vault.")
+        }
+        if authenticateBiometrics {
+            try await keyStorage.authenticateUser(reason: "Unlock your encrypted Biseo vault")
+        }
+        guard let masterKey = try keyStorage.loadMasterKey(forVaultID: manifest.vaultID) else {
+            throw VaultEncryptionError.keychainError("No saved vault key found in Keychain.")
+        }
+        // Verify key against encrypted metadata if present before unlocking.
+        if localFileSystem.fileExists(relativePath: VaultPaths.metadataFile) {
+            let raw = try localFileSystem.readData(relativePath: VaultPaths.metadataFile)
+            if VaultCrypto.isEncryptedFileData(raw) {
+                _ = try VaultCrypto.decryptFileData(raw, using: masterKey, vaultID: manifest.vaultID)
+            }
+        }
+        completeUnlock(with: masterKey, manifest: manifest)
+    }
+
+    /// Locks the current encrypted vault, clearing decrypted notes/files/keys from memory and purging temporary files.
+    public func lockVault() {
+        guard isEncrypted, !isLocked else { return }
+        encryptedFileSystem?.purgeTemporaryFiles()
+        encryptedFileSystem = nil
+        activeMasterKey = nil
+        fileSystem = localFileSystem
+        attachmentManager = AttachmentManager(fileSystem: localFileSystem)
+        importer = MarkdownImporter(fileSystem: localFileSystem, attachmentManager: attachmentManager)
+        notes = []
+        noteFolders = []
+        storedFiles = []
+        fileFolders = []
+        metadata = VaultMetadata(encryptionEnabled: true)
+        isLocked = true
+    }
+
+    /// Changes the vault passphrase without re-encrypting vault files (re-wraps the master key with a new salt).
+    public func changePassphrase(currentPassphrase: String, newPassphrase: String) throws {
+        guard isEncrypted, let manifest = encryptionManifest else {
+            throw VaultEncryptionError.vaultNotEncrypted
+        }
+        guard !isLocked else {
+            throw VaultEncryptionError.vaultLocked
+        }
+        let verifiedMasterKey = try VaultCrypto.unwrapMasterKey(from: manifest, passphrase: currentPassphrase)
+        let updated = try VaultCrypto.rewrapPassphrase(
+            in: manifest,
+            masterKey: verifiedMasterKey,
+            newPassphrase: newPassphrase
+        )
+        try writeEncryptionManifest(updated)
+        self.encryptionManifest = updated
+    }
+
+    /// Generates a new recovery key (invalidating the previous recovery key) after verifying the current passphrase.
+    @discardableResult
+    public func regenerateRecoveryKey(passphrase: String) throws -> String {
+        guard isEncrypted, let manifest = encryptionManifest else {
+            throw VaultEncryptionError.vaultNotEncrypted
+        }
+        guard !isLocked else {
+            throw VaultEncryptionError.vaultLocked
+        }
+        let verifiedMasterKey = try VaultCrypto.unwrapMasterKey(from: manifest, passphrase: passphrase)
+        let (updated, newRecoveryKey) = try VaultCrypto.rewrapRecoveryKey(
+            in: manifest,
+            masterKey: verifiedMasterKey
+        )
+        try writeEncryptionManifest(updated)
+        self.encryptionManifest = updated
+        return newRecoveryKey
+    }
+
+    /// Enables or disables Touch ID / macOS Keychain unlock for the currently unlocked encrypted vault.
+    public func setKeychainUnlockEnabled(_ enabled: Bool) throws {
+        guard isEncrypted, var manifest = encryptionManifest else {
+            throw VaultEncryptionError.vaultNotEncrypted
+        }
+        guard !isLocked, let masterKey = activeMasterKey else {
+            throw VaultEncryptionError.vaultLocked
+        }
+
+        if enabled {
+            try keyStorage.saveMasterKey(masterKey, forVaultID: manifest.vaultID)
+        } else {
+            try keyStorage.deleteMasterKey(forVaultID: manifest.vaultID)
+        }
+
+        manifest.keychainUnlockEnabled = enabled
+        manifest.updatedAt = Date()
+        try writeEncryptionManifest(manifest)
+        self.encryptionManifest = manifest
+    }
+
+    /// Decrypts all vault files back to plaintext on disk and disables vault encryption.
+    public func disableEncryption(passphrase: String) throws {
+        guard isEncrypted, let manifest = encryptionManifest else {
+            throw VaultEncryptionError.vaultNotEncrypted
+        }
+        guard !isLocked else {
+            throw VaultEncryptionError.vaultLocked
+        }
+
+        let masterKey = try VaultCrypto.unwrapMasterKey(from: manifest, passphrase: passphrase)
+        let pathsToDecrypt = try collectEncryptableFilePaths()
+        for path in pathsToDecrypt {
+            let raw = try localFileSystem.readData(relativePath: path)
+            if VaultCrypto.isEncryptedFileData(raw) {
+                let plaintext = try VaultCrypto.decryptFileData(raw, using: masterKey, vaultID: manifest.vaultID)
+                try localFileSystem.writeData(plaintext, relativePath: path)
+            }
+        }
+
+        try localFileSystem.deleteItem(relativePath: VaultPaths.encryptionManifestFile)
+        try? keyStorage.deleteMasterKey(forVaultID: manifest.vaultID)
+
+        encryptedFileSystem?.purgeTemporaryFiles()
+        encryptedFileSystem = nil
+        activeMasterKey = nil
+        fileSystem = localFileSystem
+        attachmentManager = AttachmentManager(fileSystem: localFileSystem)
+        importer = MarkdownImporter(fileSystem: localFileSystem, attachmentManager: attachmentManager)
+        encryptionManifest = nil
+        isEncrypted = false
+        isLocked = false
+
+        metadata.encryptionEnabled = false
+        saveMetadata()
+        refreshAll()
+    }
+
+    private func completeUnlock(with masterKey: VaultMasterKey, manifest: VaultEncryptionManifest) {
+        encryptedFileSystem?.purgeTemporaryFiles()
+        let encFS = EncryptedVaultFileSystem(
+            underlying: localFileSystem,
+            masterKey: masterKey,
+            vaultID: manifest.vaultID
+        )
+        self.activeMasterKey = masterKey
+        self.encryptedFileSystem = encFS
+        self.fileSystem = encFS
+        self.attachmentManager = AttachmentManager(fileSystem: encFS)
+        self.importer = MarkdownImporter(fileSystem: encFS, attachmentManager: self.attachmentManager)
+        self.encryptionManifest = manifest
+        self.isEncrypted = true
+        self.isLocked = false
+
+        try? encFS.ensureDirectoryExists(relativePath: VaultPaths.metadataDirectory)
+        try? encFS.ensureDirectoryExists(relativePath: VaultPaths.attachmentsDirectory)
+        try? encFS.ensureDirectoryExists(relativePath: VaultPaths.filesDirectory)
+        loadMetadata()
+        refreshAll()
+    }
+
+    private func loadEncryptionManifest() throws -> VaultEncryptionManifest {
+        let data = try localFileSystem.readData(relativePath: VaultPaths.encryptionManifestFile)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            return try decoder.decode(VaultEncryptionManifest.self, from: data)
+        } catch {
+            throw VaultEncryptionError.manifestCorrupted(error.localizedDescription)
+        }
+    }
+
+    private func writeEncryptionManifest(_ manifest: VaultEncryptionManifest) throws {
+        try localFileSystem.ensureDirectoryExists(relativePath: VaultPaths.metadataDirectory)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(manifest)
+        try localFileSystem.writeData(data, relativePath: VaultPaths.encryptionManifestFile)
+    }
+
+    private func collectEncryptableFilePaths() throws -> [String] {
+        var paths = Set<String>()
+
+        // 1. All visible files under vault root (notes, attachments, files)
+        for entry in try localFileSystem.listFilesRecursively(under: "") {
+            paths.insert(entry.relativePath)
+        }
+
+        // 2. Metadata files inside `.biseo/` (excluding encryption.json and custom CSS themes)
+        if localFileSystem.isDirectory(relativePath: VaultPaths.metadataDirectory) {
+            for entry in try localFileSystem.listFilesRecursively(under: VaultPaths.metadataDirectory) {
+                let norm = localFileSystem.normalizeRelativePath(entry.relativePath)
+                if norm == VaultPaths.encryptionManifestFile { continue }
+                if norm == VaultPaths.themesDirectory || norm.hasPrefix(VaultPaths.themesDirectory + "/") { continue }
+                paths.insert(norm)
+            }
+        }
+
+        return paths.sorted()
     }
 
     // MARK: - Metadata Persistence

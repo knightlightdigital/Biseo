@@ -4,6 +4,8 @@ import Foundation
 public enum VaultPaths {
     public static let metadataDirectory = ".biseo"
     public static let metadataFile = ".biseo/metadata.json"
+    public static let encryptionManifestFile = ".biseo/encryption.json"
+    public static let themesDirectory = ".biseo/themes"
     public static let attachmentsDirectory = "attachments"
     public static let filesDirectory = "files"
     public static let defaultTasksNote = "Tasks.md"

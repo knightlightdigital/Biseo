@@ -18,12 +18,17 @@ struct BiseoApp: App {
                 .preferredColorScheme(appState.activeTheme.colorScheme)
                 .frame(minWidth: 960, minHeight: 620)
                 .onAppear {
+                    appDelegate.onWillTerminate = { [store] in
+                        store.purgeDecryptedTemporaryFiles()
+                    }
                     appState.editorMode = store.metadata.preferredEditorMode
                     appState.reloadThemes(vaultRootURL: store.vaultRootURL)
-                    if appState.selectedNotePath == nil {
+                    if !store.isLocked && appState.selectedNotePath == nil {
                         appState.selectedNotePath = store.notes.first?.relativePath
                     }
-                    appState.configureRemindersAutoSync(using: store)
+                    if !store.isLocked {
+                        appState.configureRemindersAutoSync(using: store)
+                    }
                 }
         }
         .windowToolbarStyle(.unified)
@@ -36,17 +41,20 @@ struct BiseoApp: App {
 
             CommandGroup(replacing: .newItem) {
                 Button("New Note") {
+                    guard !store.isLocked else { return }
                     if let created = store.createNote(inFolder: appState.activeNoteFolder) {
                         appState.sidebarSelection = .allNotes
                         appState.selectedNotePath = created.relativePath
                     }
                 }
                 .keyboardShortcut("n", modifiers: .command)
+                .disabled(store.isLocked)
 
                 Button("New Task") {
                     appState.sidebarSelection = .tasks
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(store.isLocked)
 
                 Divider()
 
@@ -54,12 +62,23 @@ struct BiseoApp: App {
                     appState.triggerMarkdownImport(using: store)
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(store.isLocked)
 
                 Button("Import Files to Storage...") {
                     appState.triggerFileVaultImport(using: store)
                 }
+                .disabled(store.isLocked)
 
                 Divider()
+
+                if store.isEncrypted && !store.isLocked {
+                    Button("Lock Vault") {
+                        appState.selectedNotePath = nil
+                        appState.selectedStoredFilePath = nil
+                        store.lockVault()
+                    }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                }
 
                 Button("Choose Vault Folder...") {
                     appState.chooseVaultFolder(using: store)
@@ -134,6 +153,8 @@ struct BiseoApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var onWillTerminate: (@MainActor () -> Void)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         if let iconURL = Bundle.module.url(forResource: "biseo_icon", withExtension: "png"),
@@ -141,6 +162,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = iconImage
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        onWillTerminate?()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -207,11 +232,9 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
             }
 
+            VaultEncryptionSettingsSection()
+
             Section("Upcoming Extensions (Architecture Ready)") {
-                LabeledContent("Vault Encryption") {
-                    Text("Planned (VaultFileSystem layer ready)")
-                        .foregroundStyle(.secondary)
-                }
                 LabeledContent("Cloud Storage Sync") {
                     Text("Planned")
                         .foregroundStyle(.secondary)

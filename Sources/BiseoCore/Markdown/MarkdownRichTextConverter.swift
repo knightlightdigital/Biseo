@@ -94,6 +94,7 @@ public enum MarkdownRichTextConverter {
     public static func attributedString(
         from markdown: String,
         vaultRootURL: URL?,
+        fileSystem: VaultFileSystem? = nil,
         theme: BiseoTheme = .defaultHanji
     ) -> NSAttributedString {
         let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
@@ -129,7 +130,7 @@ public enum MarkdownRichTextConverter {
             if let vidMatch = videoLineRegex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
                 let title = nsLine.substring(with: vidMatch.range(at: 1))
                 let path = nsLine.substring(with: vidMatch.range(at: 2))
-                result.append(makeVideoAttachmentString(title: title, relativePath: path, vaultRootURL: vaultRootURL))
+                result.append(makeVideoAttachmentString(title: title, relativePath: path, vaultRootURL: vaultRootURL, fileSystem: fileSystem))
                 continue
             }
 
@@ -137,7 +138,7 @@ public enum MarkdownRichTextConverter {
             if let imgMatch = imageLineRegex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
                 let alt = nsLine.substring(with: imgMatch.range(at: 1))
                 let path = nsLine.substring(with: imgMatch.range(at: 2))
-                result.append(makeImageAttachmentString(alt: alt, relativePath: path, vaultRootURL: vaultRootURL))
+                result.append(makeImageAttachmentString(alt: alt, relativePath: path, vaultRootURL: vaultRootURL, fileSystem: fileSystem))
                 continue
             }
 
@@ -180,7 +181,12 @@ public enum MarkdownRichTextConverter {
         return result
     }
 
-    public static func makeImageAttachmentString(alt: String, relativePath: String, vaultRootURL: URL?) -> NSAttributedString {
+    public static func makeImageAttachmentString(
+        alt: String,
+        relativePath: String,
+        vaultRootURL: URL?,
+        fileSystem: VaultFileSystem? = nil
+    ) -> NSAttributedString {
         let attachment = NSTextAttachment()
         var loadedImage: NSImage?
 
@@ -191,6 +197,8 @@ public enum MarkdownRichTextConverter {
             } else {
                 RemoteImageLoader.shared.loadIfNeeded(urlString: relativePath)
             }
+        } else if let fileSystem, let data = try? fileSystem.readData(relativePath: relativePath) {
+            loadedImage = NSImage(data: data)
         } else if let vaultRootURL {
             let fileURL = vaultRootURL.appendingPathComponent(relativePath)
             if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -256,14 +264,26 @@ public enum MarkdownRichTextConverter {
         attachment.image = copy
     }
 
-    public static func makeVideoAttachmentString(title: String, relativePath: String, vaultRootURL: URL?) -> NSAttributedString {
+    public static func makeVideoAttachmentString(
+        title: String,
+        relativePath: String,
+        vaultRootURL: URL?,
+        fileSystem: VaultFileSystem? = nil
+    ) -> NSAttributedString {
         let attachment = NSTextAttachment()
         let size = videoAttachmentSize
 
         var poster: NSImage?
-        if let vaultRootURL, !relativePath.lowercased().hasPrefix("http://"), !relativePath.lowercased().hasPrefix("https://") {
-            let fileURL = vaultRootURL.appendingPathComponent(relativePath)
-            if FileManager.default.fileExists(atPath: fileURL.path) {
+        if !relativePath.lowercased().hasPrefix("http://"), !relativePath.lowercased().hasPrefix("https://") {
+            let resolvedFileURL: URL?
+            if let fileSystem {
+                resolvedFileURL = fileSystem.readableFileURL(forRelativePath: relativePath)
+            } else if let vaultRootURL {
+                resolvedFileURL = vaultRootURL.appendingPathComponent(relativePath)
+            } else {
+                resolvedFileURL = nil
+            }
+            if let fileURL = resolvedFileURL, FileManager.default.fileExists(atPath: fileURL.path) {
                 let asset = AVURLAsset(url: fileURL)
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true

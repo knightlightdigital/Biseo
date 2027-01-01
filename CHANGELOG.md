@@ -5,6 +5,14 @@ All notable changes to **Biseo** are documented in this file.
 > [!NOTE]
 > Biseo is currently **alpha software** provided **"as is"** without any warranty or service agreements. Breaking changes may occur between releases.
 
+## [0.2.7] - 2027-01-01
+
+### Added
+- **Vault Encryption** (`EncryptedVaultFileSystem`, `VaultCrypto`): optional per-file AES-256-GCM encryption for notes, attachments, stored files, and vault metadata while preserving folder/filename structure on disk for cloud sync.
+- **Passphrase, Recovery Key & Touch ID / Keychain Unlock**: 256-bit random master key wrapped by PBKDF2-HMAC-SHA256 (600,000 iterations) and a 160-bit Crockford Base32 recovery key, with optional macOS Keychain storage guarded by Touch ID / system authentication.
+- **Vault Lock Screen & Settings UI**: dedicated unlock screen for locked vaults, **Settings (`⌘,`) → Vault & Editor → Vault Encryption** controls (enable, change passphrase, regenerate recovery key, toggle Touch ID/Keychain, disable), and **Lock Vault (`⇧⌘L`)** in the File menu and toolbar.
+- **Encrypted Media & Preview Support**: transparent decryption for Easy Mode images, inline video playback, QuickLook previews, and external app opens using an owner-only temporary session directory that is purged on lock, vault switch, or quit.
+
 ## [0.2.6] - 2027-01-01
 
 ### Added

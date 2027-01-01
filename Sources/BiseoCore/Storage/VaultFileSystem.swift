@@ -19,6 +19,15 @@ public protocol VaultFileSystem: Sendable {
     func listFilesRecursively(under relativePath: String) throws -> [VaultFileEntry]
     func listDirectoriesRecursively(under relativePath: String) throws -> [String]
     func resolvedURL(forRelativePath relativePath: String) -> URL
+    /// Returns a URL whose contents can be read directly by macOS frameworks (QuickLook, AVPlayer, NSWorkspace).
+    /// For plain vaults this is identical to `resolvedURL`; for encrypted vaults it materializes a temporary decrypted file.
+    func readableFileURL(forRelativePath relativePath: String) -> URL
+}
+
+public extension VaultFileSystem {
+    func readableFileURL(forRelativePath relativePath: String) -> URL {
+        resolvedURL(forRelativePath: relativePath)
+    }
 }
 
 public struct VaultFileEntry: Sendable, Hashable {

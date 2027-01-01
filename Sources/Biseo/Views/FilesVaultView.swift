@@ -484,12 +484,12 @@ struct FilesVaultView: View {
 
                     StoredFileListRow(
                         file: file,
-                        fileURL: store.resolvedURL(for: file.relativePath),
+                        fileURL: store.readableFileURL(for: file.relativePath),
                         theme: theme,
                         isSelected: isSelected,
                         isHovered: isHovered,
                         onOpen: {
-                            NSWorkspace.shared.open(store.resolvedURL(for: file.relativePath))
+                            NSWorkspace.shared.open(store.readableFileURL(for: file.relativePath))
                         },
                         onReveal: {
                             NSWorkspace.shared.activateFileViewerSelecting([store.resolvedURL(for: file.relativePath)])
@@ -508,7 +508,7 @@ struct FilesVaultView: View {
                     }
                     .onTapGesture(count: 2) {
                         appState.selectedStoredFilePath = file.relativePath
-                        NSWorkspace.shared.open(store.resolvedURL(for: file.relativePath))
+                        NSWorkspace.shared.open(store.readableFileURL(for: file.relativePath))
                     }
                     .onTapGesture {
                         appState.selectedStoredFilePath = file.relativePath
@@ -536,7 +536,7 @@ struct FilesVaultView: View {
 
                     StoredFileGridCard(
                         file: file,
-                        fileURL: store.resolvedURL(for: file.relativePath),
+                        fileURL: store.readableFileURL(for: file.relativePath),
                         theme: theme,
                         isSelected: isSelected,
                         isHovered: isHovered
@@ -551,7 +551,7 @@ struct FilesVaultView: View {
                     }
                     .onTapGesture(count: 2) {
                         appState.selectedStoredFilePath = file.relativePath
-                        NSWorkspace.shared.open(store.resolvedURL(for: file.relativePath))
+                        NSWorkspace.shared.open(store.readableFileURL(for: file.relativePath))
                     }
                     .onTapGesture {
                         appState.selectedStoredFilePath = file.relativePath
@@ -568,12 +568,11 @@ struct FilesVaultView: View {
 
     @ViewBuilder
     private func fileContextMenu(for file: StoredFile) -> some View {
-        let url = store.resolvedURL(for: file.relativePath)
         Button("Open with Default App") {
-            NSWorkspace.shared.open(url)
+            NSWorkspace.shared.open(store.readableFileURL(for: file.relativePath))
         }
         Button("Reveal in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            NSWorkspace.shared.activateFileViewerSelecting([store.resolvedURL(for: file.relativePath)])
         }
         Button("Copy Vault Path") {
             NSPasteboard.general.clearContents()
@@ -790,7 +789,7 @@ struct FilesVaultView: View {
     }
 
     private func fileDetailInspector(for file: StoredFile) -> some View {
-        let fileURL = store.resolvedURL(for: file.relativePath)
+        let fileURL = store.readableFileURL(for: file.relativePath)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {

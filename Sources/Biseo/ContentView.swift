@@ -21,9 +21,17 @@ struct ContentView: View {
     }
 
     var body: some View {
+        if store.isLocked {
+            VaultLockView()
+        } else {
+            unlockedContentView
+        }
+    }
+
+    private var unlockedContentView: some View {
         @Bindable var state = appState
 
-        NavigationSplitView {
+        return NavigationSplitView {
             sidebarView
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
         } detail: {
@@ -53,6 +61,17 @@ struct ContentView: View {
                     Label("Import Markdown", systemImage: "square.and.arrow.down")
                 }
                 .help("Import Markdown files or folders (⇧⌘I)")
+
+                if store.isEncrypted && !store.isLocked {
+                    Button {
+                        appState.selectedNotePath = nil
+                        appState.selectedStoredFilePath = nil
+                        store.lockVault()
+                    } label: {
+                        Label("Lock Vault", systemImage: "lock.fill")
+                    }
+                    .help("Lock encrypted vault (⇧⌘L)")
+                }
             }
         }
         .alert(
@@ -487,7 +506,7 @@ struct ContentView: View {
                                     NSWorkspace.shared.activateFileViewerSelecting([url])
                                 }
                                 Button("Open in Default Markdown App") {
-                                    let url = store.resolvedURL(for: note.relativePath)
+                                    let url = store.readableFileURL(for: note.relativePath)
                                     NSWorkspace.shared.open(url)
                                 }
                                 if !store.noteFolders.isEmpty || !note.folderPath.isEmpty {
